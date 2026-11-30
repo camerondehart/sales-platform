@@ -7,9 +7,13 @@ import { getSettings } from "@/lib/settings";
 import { addOrder, updateOrder } from "@/lib/orders";
 import { customerReplyTo } from "@/lib/replyTo";
 import { buildInvoiceEmail, escapeHtml } from "@/lib/invoiceEmail";
-import { addAwaitingCard, claimByCode, giftCardsSentBy, giftWallet, toWalletCard } from "@/lib/giftCards";
+import { addAwaitingCard, claimByCode, giftCardsSentBy, giftWallet, redeemToCredit, toWalletCard } from "@/lib/giftCards";
+import { auditSystem } from "@/lib/audit";
 import { siteUrlFrom } from "@/lib/giftCardDelivery";
 import { recordRisk } from "@/lib/riskLog";
+import { cleanDesign, cleanWords, DESIGN_LINE_MAX, DESIGN_PROMPT_MAX } from "@/lib/giftDesign";
+import { designGiftCard } from "@/lib/giftDesigner";
+import { checkCardText, DECLINE_MESSAGE } from "@/lib/giftContent";
 import {
   DEFAULT_GIFT_BONUS,
   GIFT_NOTE_MAX,
@@ -24,6 +28,7 @@ import {
 } from "@/lib/giftCardRules";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 async function bonusRule(): Promise<GiftBonusRule> {
   const s = await getSettings();
@@ -41,11 +46,14 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const enabled = await isEnabled("gift_cards").catch(() => false);
   if (!enabled) return NextResponse.json({ enabled: false, cards: [], sent: [], balance: 0 });
-  const [wallet, sent] = await Promise.all([giftWallet(user), giftCardsSentBy(user.id)]);
+  const [wallet, sent, creditOn] = await Promise.all([giftWallet(user), giftCardsSentBy(user.id), isEnabled("account_credit").catch(() => false)]);
   return NextResponse.json(
     {
       enabled: true,
       balance: wallet.balance,
+      // Account credit (switch account_credit): shown whenever there is some, Redeem only with the switch on.
+      credit: wallet.credit,
+      canRedeem: creditOn,
       cards: wallet.cards.map(toWalletCard),
       sent: sent.map((c) => ({ id: c.id, amount: c.amount, occasion: c.occasion, toName: c.toName, state: c.state, createdAt: c.createdAt, deliveredAt: c.deliveredAt })),
       bonus: await bonusRule(),
@@ -57,22 +65,65 @@ export async function GET() {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function POST(req: Request) {
-  const limited = tooMany(req, "gift-cards", { max: 20, minutes: 10 });
-  if (limited) return limited;
-  const user = await getApprovedVisitor();
-  if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  if (!(await isEnabled("gift_cards").catch(() => false))) return NextResponse.json({ error: "Gift cards aren't available right now." }, { status: 403 });
   let body: any;
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
+  // Designs and redeeming have their own limits (below), so they never block buying.
+  if (body?.action !== "design" && body?.action !== "redeem") {
+    const limited = tooMany(req, "gift-cards", { max: 20, minutes: 10 });
+    if (limited) return limited;
+  }
+  const user = await getApprovedVisitor();
+  if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!(await isEnabled("gift_cards").catch(() => false))) return NextResponse.json({ error: "Gift cards aren't available right now." }, { status: 403 });
 
   if (body.action === "claim") {
     const r = await claimByCode(user, String(body.code || ""));
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: 400 });
     return NextResponse.json({ ok: true, card: toWalletCard(r.card) });
+  }
+
+  // "Redeem to my account" (switch account_credit): move a
+  // card's balance into the member's account credit. By card id from the
+  // wallet, or by the card page's token.
+  if (body.action === "redeem") {
+    if (!(await isEnabled("account_credit").catch(() => false))) return NextResponse.json({ error: "Redeeming to your account isn't available right now." }, { status: 403 });
+    // Its own limit (per member and per address), so redeeming never eats into buying.
+    const slow = tooMany(req, "gift-redeem", { max: 30, minutes: 10 }, { key: user.id, max: 10, minutes: 10 });
+    if (slow) return slow;
+    const id = typeof body.id === "string" ? body.id.slice(0, 80) : undefined;
+    const token = typeof body.token === "string" ? body.token.slice(0, 100) : undefined;
+    if (!id && !token) return NextResponse.json({ error: "Which card?" }, { status: 400 });
+    const r = await redeemToCredit(user, { id, token });
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: 400 });
+    await auditSystem({
+      action: "giftcard.redeem",
+      actor: user.email,
+      actorType: "member",
+      source: "human",
+      targetType: "giftcard",
+      targetId: r.card.id,
+      after: { code: r.card.code, amount: r.amount, credit: r.credit },
+      ok: true,
+      note: `${user.name || user.email} redeemed ${r.card.code} (${giftMoney(r.amount)}) to account credit, now ${giftMoney(r.credit)}`,
+    }).catch(() => {});
+    return NextResponse.json({ ok: true, amount: r.amount, credit: r.credit });
+  }
+
+  // "Other" theme: design a card from the buyer's words.
+  // Each try is a model run, so it has its own, tighter limit per member.
+  if (body.action === "design") {
+    if (!(await isEnabled("gift_card_designer").catch(() => false))) return NextResponse.json({ error: "Custom designs aren't available right now." }, { status: 403 });
+    const prompt = cleanWords(body.prompt, DESIGN_PROMPT_MAX);
+    if (prompt.length < 3) return NextResponse.json({ error: "Tell us a little about the card you'd like first." }, { status: 400 });
+    const slow = tooMany(req, "gift-design", { max: 30, minutes: 30 }, { key: user.id, max: 8, minutes: 30 });
+    if (slow) return NextResponse.json({ error: "That's a lot of designs in a short while. Pick your favorite, or try again in a little bit." }, { status: 429, headers: { "Retry-After": "600" } });
+    const r = await designGiftCard({ prompt, line: cleanWords(body.line, DESIGN_LINE_MAX), req });
+    if (r.declined) return NextResponse.json({ declined: true, error: DECLINE_MESSAGE }, { status: 422, headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ok: true, design: r.design }, { headers: { "Cache-Control": "no-store" } });
   }
 
   if (body.action !== "buy") return NextResponse.json({ error: "Unknown action." }, { status: 400 });
@@ -86,9 +137,19 @@ export async function POST(req: Request) {
   const note = String(body.note || "").trim().slice(0, GIFT_NOTE_MAX) || undefined;
   if (!toName) return NextResponse.json({ error: "Who is the card for? Add their name." }, { status: 400 });
   if (!EMAIL_RE.test(toEmail)) return NextResponse.json({ error: "Add the recipient's email so we can send them the card." }, { status: 400 });
+  // A custom card keeps the design shown in the preview, cleaned again here
+  // (the browser could send anything). No design, or the switch off = refused.
+  let design: ReturnType<typeof cleanDesign> = null;
+  if (occasion === "custom") {
+    if (!(await isEnabled("gift_card_designer").catch(() => false))) return NextResponse.json({ error: "Custom designs aren't available right now. Pick one of the other cards." }, { status: 403 });
+    design = cleanDesign(body.design, { line: body.design?.line });
+    if (!design) return NextResponse.json({ error: "Design your card first (press Design my card)." }, { status: 400 });
+    // The words can be edited after designing, so the content check runs again here.
+    if (!checkCardText(design.line, design.title, design.prompt).ok) return NextResponse.json({ declined: true, error: DECLINE_MESSAGE }, { status: 422 });
+  }
 
   const bonus = giftBonusFor(amount, await bonusRule());
-  const label = GIFT_OCCASIONS.find((o) => o.key === occasion)?.label || "Gift";
+  const label = occasion === "custom" ? "Custom" : GIFT_OCCASIONS.find((o) => o.key === occasion)?.label || "Gift";
   const visitor = await getVisitor().catch(() => null);
 
   // A normal order carries the payment: pay link, invoice, reminders, Venmo/Zelle matching.
@@ -110,7 +171,7 @@ export async function POST(req: Request) {
   });
 
   try {
-    await addAwaitingCard({ amount, occasion, toName, toEmail, fromName, fromEmail: user.email, fromUserId: user.id, buyerName: user.name, note, orderId: order.id, bonus: bonus > 0 ? bonus : undefined });
+    await addAwaitingCard({ amount, occasion, toName, toEmail, fromName, fromEmail: user.email, fromUserId: user.id, buyerName: user.name, note, ...(design ? { design } : {}), orderId: order.id, bonus: bonus > 0 ? bonus : undefined });
   } catch (err) {
     console.error("[gift cards] couldn't save the card", err);
     await updateOrder(order.id, { status: "cancelled" }).catch(() => {});

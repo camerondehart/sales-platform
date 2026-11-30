@@ -7,7 +7,8 @@ import path from "path";
 import { VersionedStore } from "./versionedStore";
 import { pacificDay } from "./periods";
 
-type Row = { id: string; done: string[]; updatedAt: number };
+/** `hidden`: items staff swiped away (Delete) for that day. */
+type Row = { id: string; done: string[]; hidden?: string[]; updatedAt: number };
 
 const store = new VersionedStore<Row>({
   name: "today-done",
@@ -30,7 +31,29 @@ export async function setDone(itemId: string, done: boolean, day = pacificDay())
       if (done) cur.add(itemId);
       else cur.delete(itemId);
       const list = Array.from(cur).slice(0, 200);
-      return { data: [{ id: day, done: list, updatedAt: Date.now() }, ...keep], result: list };
+      const hidden = rows.find((r) => r.id === day)?.hidden;
+      return { data: [{ id: day, done: list, ...(hidden?.length ? { hidden } : {}), updatedAt: Date.now() }, ...keep], result: list };
+    },
+    { allowShrink: true }
+  );
+}
+
+/** Items swiped away (Delete) today: off the list until tomorrow, shared by everyone. */
+export async function hiddenToday(day = pacificDay()): Promise<string[]> {
+  const row = (await store.read()).data.find((r) => r.id === day);
+  return row?.hidden || [];
+}
+
+export async function setHidden(itemId: string, hidden: boolean, day = pacificDay()): Promise<string[]> {
+  return store.mutate(
+    (rows) => {
+      const keep = rows.filter((r) => r.id !== day).sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, 13);
+      const row = rows.find((r) => r.id === day);
+      const cur = new Set(row?.hidden || []);
+      if (hidden) cur.add(itemId);
+      else cur.delete(itemId);
+      const list = Array.from(cur).slice(0, 200);
+      return { data: [{ id: day, done: row?.done || [], hidden: list, updatedAt: Date.now() }, ...keep], result: list };
     },
     { allowShrink: true }
   );

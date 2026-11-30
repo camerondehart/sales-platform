@@ -6,7 +6,8 @@ import { addNote, deleteNote, getNotes, getRuns, NOTE_LIMITS, NOTE_MAX_CHARS, up
 import { runNotesReview } from "@/lib/assistant/notesReview";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// Thinking models can take a few minutes; the review falls back to the backup model in time.
+export const maxDuration = 300;
 
 /** Assistant tab → Concierge notes. */
 export async function GET() {
@@ -40,7 +41,7 @@ async function POST_handler(req: Request) {
       return NextResponse.json({ ok: true });
     }
     if (action === "run") {
-      const r = await runNotesReview({ trigger: "manual", req });
+      const r = await runNotesReview({ trigger: "manual", req, budgetMs: 270_000 });
       if (r.skipped) return NextResponse.json({ error: r.skipped }, { status: 400 });
       if (!r.ok) return NextResponse.json({ error: r.error || "The review didn't finish." }, { status: 502 });
       return NextResponse.json({ ...r, ok: true });

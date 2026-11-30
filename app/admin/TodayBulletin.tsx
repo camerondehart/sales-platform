@@ -7,6 +7,7 @@ import { useAdminRefresh } from "./useAdminRefresh";
 import { brand } from "@/lib/brand";
 import Glyph from "./Glyph";
 import ManagerTake, { type Manager } from "./ManagerTake";
+import SwipeRow from "./SwipeRow";
 
 // Overview → "Today": a stand-in site manager. The day's to-do list plus
 // proactive suggestions, refreshed on its own. Each button asks the staff
@@ -38,7 +39,7 @@ type Task = {
   orderFilter?: string;
   button: string;
 };
-type Data = { asOf: string; allClear: boolean; tasks: Task[]; conciergeReady: boolean; done?: string[]; manager?: Manager | null };
+type Data = { asOf: string; allClear: boolean; tasks: Task[]; conciergeReady: boolean; done?: string[]; hidden?: string[]; manager?: Manager | null };
 
 const GROUPS: Array<[Priority, string]> = [
   ["now", "Do now"],
@@ -71,6 +72,9 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
   const arrivedAt = useRef(0);
   const chipsDelay = useRef<number | null>(null);
   const [done, setDone] = useState<Set<string>>(new Set());
+  // Swiped away (Delete) for today, shared like ticks; `lastHidden` is for Undo.
+  const [hidden, setHiddenIds] = useState<Set<string>>(new Set());
+  const [lastHidden, setLastHidden] = useState<{ id: string; task: string } | null>(null);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState(false);
   const [intro, setIntro] = useState(false);
@@ -97,6 +101,7 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
       } catch {}
       // Ticks are shared (saved on the server), so every device sees the same.
       if (Array.isArray(d.done)) setDone(new Set(d.done));
+      if (Array.isArray(d.hidden)) setHiddenIds(new Set(d.hidden));
       setError("");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn't load today's list.");
@@ -112,6 +117,7 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
       if (c && c.day === pacificDay() && c.data && Array.isArray(c.data.tasks)) {
         setData(c.data);
         if (Array.isArray(c.data.done)) setDone(new Set(c.data.done));
+        if (Array.isArray(c.data.hidden)) setHiddenIds(new Set(c.data.hidden));
         setStale(true);
       } else localStorage.removeItem(CACHE_KEY);
     } catch {}
@@ -221,6 +227,28 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
         });
       });
   };
+  // Swipe left = Delete: off today's list for everyone until tomorrow. Undo puts it back.
+  const hideItem = (id: string, on: boolean, task = "") => {
+    const flip = (v: boolean) =>
+      setHiddenIds((prev) => {
+        const next = new Set(prev);
+        if (v) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    flip(on);
+    setLastHidden(on ? { id, task } : null);
+    fetch("/api/admin/today", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, hide: on }) })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !Array.isArray(d.hidden)) throw new Error("not saved");
+        setHiddenIds(new Set(d.hidden));
+      })
+      .catch(() => {
+        flip(!on);
+        setLastHidden(null);
+      });
+  };
   const openTo = (p?: Priority) => {
     if (p) {
       setGroupOpen((prev) => {
@@ -245,7 +273,7 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
     });
   };
 
-  const tasks = useMemo(() => data?.tasks || [], [data]);
+  const tasks = useMemo(() => (data?.tasks || []).filter((t) => !hidden.has(t.id)), [data, hidden]);
   const doneCount = tasks.filter((t) => done.has(t.id)).length;
   const pct = tasks.length ? Math.round((doneCount / tasks.length) * 100) : 100;
   const urgent = tasks.filter((t) => t.priority === "now" && !done.has(t.id)).length;
@@ -338,7 +366,7 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
           <button type="button" className="tb-icon" onClick={() => load(true)} disabled={loading} aria-label="Refresh" title="Refresh">
             <span className={loading ? "tb-spin" : ""}>↻</span>
           </button>
-          {tasks.length > 0 && (
+          {(tasks.length > 0 || !!data?.manager?.ok) && (
             <button type="button" className="tb-link" onClick={toggleCollapsed} aria-expanded={!collapsed}>
               {collapsed ? "Show ▾" : "Hide ▴"}
             </button>
@@ -354,7 +382,7 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
         </div>
       )}
 
-      {data && data.manager !== undefined && <ManagerTake manager={data.manager} onChanged={() => load(true)} />}
+      {data && data.manager !== undefined && <ManagerTake manager={data.manager} onChanged={() => load(true)} open={!collapsed} onToggle={toggleCollapsed} />}
 
       {/* Folded: one tappable chip per group. */}
       {collapsed && tasks.length > 0 && (
@@ -401,7 +429,8 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
                   const expanded = open.has(t.id);
                   const shown = expanded ? t.items : t.items.slice(0, 3);
                   return (
-                    <div key={t.id} className={`tb-row${isDone ? " is-done" : ""}`} style={{ ["--r" as string]: ri }}>
+                    <SwipeRow key={t.id} className="tb-swipe" onDone={() => toggleDone(t.id)} doneLabel={isDone ? "Not done" : "Done"} onDelete={() => hideItem(t.id, true, t.task)} deleteLabel="Delete for today">
+                    <div className={`tb-row${isDone ? " is-done" : ""}`} style={{ ["--r" as string]: ri }}>
                       <div className="tb-body">
                         <div className="tb-task">{t.task}</div>
                         {t.why && <div className="tb-why">{t.why}</div>}
@@ -447,11 +476,19 @@ export default function TodayBulletin({ onOpen }: { onOpen: (tab: string, orderF
                         </label>
                       </div>
                     </div>
+                    </SwipeRow>
                   );
                 })}</div>}
               </div>
             );
           })}
+          {lastHidden && hidden.has(lastHidden.id) && (
+            <div className="sw-undo" role="status">
+              <span>Deleted “{lastHidden.task}” for today.</span>
+              <button type="button" className="tb-link" onClick={() => hideItem(lastHidden.id, false)}>Undo</button>
+            </div>
+          )}
+          <p className="sw-hint">Swipe a card right to mark it done, or left to delete it for today.</p>
           {data && !data.conciergeReady && tasks.some((t) => t.priority !== "now") && (
             <div className="tb-note">The Concierge is off or paused, so buttons open the right tab instead of preparing cards.</div>
           )}

@@ -11,7 +11,8 @@ import { DEFAULT_GIFT_BONUS, giftBonusFor, giftMoney, GIFT_AMOUNTS, occasionLabe
 type Card = {
   id: string;
   code: string;
-  kind: "gift" | "bonus";
+  /** "credit" = a member's account credit (Redeem to my account, switch account_credit). */
+  kind: "gift" | "bonus" | "credit";
   amount: number;
   balance: number;
   occasion: string;
@@ -26,7 +27,8 @@ type Card = {
   createdAt: number;
   deliveredAt?: number;
   emailedAt?: number;
-  entries: Array<{ at: number; amount: number; note: string }>;
+  redeemedAt?: number;
+  entries: Array<{ at: number; amount: number; note: string; ref?: string }>;
 };
 
 const day = (ms?: number) => (ms ? new Date(ms).toLocaleDateString("en-US", { timeZone: brand.timezone, month: "short", day: "numeric" }) : "");
@@ -87,7 +89,7 @@ export default function GiftCardsPanel() {
   }
 
   async function voidOne(c: Card) {
-    if (!window.confirm(`Void ${c.code}? Its ${giftMoney(c.balance)} can't be spent after this.`)) return;
+    if (!window.confirm(`Void ${c.kind === "credit" ? `${c.toName}'s account credit` : c.code}? Its ${giftMoney(c.balance)} can't be spent after this.`)) return;
     const r = await fetch("/api/admin/gift-cards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "void", id: c.id }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) window.alert(d.error || "Couldn't void it.");
@@ -110,10 +112,12 @@ export default function GiftCardsPanel() {
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
     if (!cards) return [];
-    return t ? cards.filter((c) => [c.code, c.toName, c.toEmail, c.fromName, c.fromEmail, c.ref].some((v) => String(v || "").toLowerCase().includes(t))) : cards;
+    return t ? cards.filter((c) => [c.kind === "credit" ? "account credit" : c.code, c.toName, c.toEmail, c.fromName, c.fromEmail, c.ref].some((v) => String(v || "").toLowerCase().includes(t))) : cards;
   }, [cards, q]);
   const outstanding = (cards || []).filter((c) => c.state === "active").reduce((n, c) => n + c.balance, 0);
   const waiting = (cards || []).filter((c) => c.state === "awaiting").length;
+  const credits = (cards || []).filter((c) => c.kind === "credit" && c.state === "active");
+  const creditTotal = Math.round(credits.reduce((n, c) => n + c.balance, 0) * 100) / 100;
 
   return (
     <div className="gcp">
@@ -140,24 +144,33 @@ export default function GiftCardsPanel() {
 
       <h3 style={{ marginTop: "1.4rem" }}>Cards</h3>
       <div style={{ fontSize: "0.9rem", color: "var(--ink-soft)" }}>
-        {cards ? `${cards.length} card(s) · ${giftMoney(Math.round(outstanding * 100) / 100)} unspent on active cards · ${waiting} waiting for payment` : "Loading…"}
+        {cards ? `${cards.length} card(s) · ${giftMoney(Math.round(outstanding * 100) / 100)} unspent on active cards · ${waiting} waiting for payment${credits.length ? ` · ${giftMoney(creditTotal)} account credit across ${credits.length} member(s) (included above)` : ""}` : "Loading…"}
       </div>
       <input type="search" placeholder="Search name, email, code or order ref" value={q} onChange={(e) => setQ(e.target.value)} style={{ margin: "0.6rem 0", width: "100%", maxWidth: 420 }} />
       <div className="gcp-list">
         {shown.map((c) => (
           <div key={c.id} className={`gcp-row gcp-${c.state}`}>
-            <div className="gcp-main">
-              <strong>{giftMoney(c.amount)}</strong> {c.kind === "bonus" ? "bonus credit" : `${occasionLabel(c.occasion)} card`} for {c.toName}
-              <div className="gcp-sub">
-                {c.kind === "gift" ? `From ${c.fromName} (${c.fromEmail}) to ${c.toEmail}` : `For ${c.toEmail}`} · Order {c.ref} · {day(c.createdAt)}
+            {c.kind === "credit" ? (
+              <div className="gcp-main">
+                <strong>{giftMoney(c.balance)}</strong> account credit for {c.toName}
+                <div className="gcp-sub">
+                  {c.toEmail} · {STATE[c.state]} · {giftMoney(c.amount)} redeemed into it since {day(c.createdAt)}
+                </div>
               </div>
-              <div className="gcp-sub">
-                <code>{c.code}</code> · {STATE[c.state]}
-                {c.state === "active" ? ` · ${giftMoney(c.balance)} left` : ""}
-                {c.deliveredAt ? ` · sent ${day(c.deliveredAt)}` : ""}
-                {c.state === "active" && c.kind === "gift" ? (c.ownerId ? " · in their account" : " · not claimed yet") : ""}
+            ) : (
+              <div className="gcp-main">
+                <strong>{giftMoney(c.amount)}</strong> {c.kind === "bonus" ? "bonus credit" : `${occasionLabel(c.occasion)} card`} for {c.toName}
+                <div className="gcp-sub">
+                  {c.kind === "gift" ? `From ${c.fromName} (${c.fromEmail}) to ${c.toEmail}` : `For ${c.toEmail}`} · Order {c.ref} · {day(c.createdAt)}
+                </div>
+                <div className="gcp-sub">
+                  <code>{c.code}</code> · {STATE[c.state]}
+                  {c.state === "active" ? ` · ${giftMoney(c.balance)} left` : ""}
+                  {c.deliveredAt ? ` · sent ${day(c.deliveredAt)}` : ""}
+                  {c.redeemedAt ? ` · redeemed to account credit ${day(c.redeemedAt)}` : c.state === "active" && c.kind === "gift" ? (c.ownerId ? " · in their account" : " · not claimed yet") : ""}
+                </div>
               </div>
-            </div>
+            )}
             {c.state === "active" && (
               <div className="gcp-btns">
                 <button className="gcp-edit-btn" onClick={() => setEdit(edit?.id === c.id ? null : { id: c.id, value: String(c.balance), reason: "", busy: false, error: "" })}>Edit balance</button>
@@ -183,7 +196,15 @@ export default function GiftCardsPanel() {
                 {edit.error && <div className="gcp-edit-error">{edit.error}</div>}
               </div>
             )}
-            {c.entries.some((e) => e.note.startsWith("Changed by staff")) && (
+            {c.kind === "credit" && c.entries.length > 0 && (
+              <details className="gcp-sub gcp-history">
+                <summary>History ({c.entries.length})</summary>
+                {c.entries.slice().reverse().map((e, i) => (
+                  <div key={i}>{day(e.at)}: {e.amount > 0 ? "+" : "−"}{giftMoney(Math.abs(e.amount))} · {e.note}</div>
+                ))}
+              </details>
+            )}
+            {c.kind !== "credit" && c.entries.some((e) => e.note.startsWith("Changed by staff")) && (
               <div className="gcp-sub gcp-history">
                 {c.entries.filter((e) => e.note.startsWith("Changed by staff")).map((e, i) => (
                   <div key={i}>{day(e.at)}: {e.amount > 0 ? "+" : "−"}{giftMoney(Math.abs(e.amount))} · {e.note}</div>

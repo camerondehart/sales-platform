@@ -6,6 +6,8 @@ import { giftMoney } from "@/lib/giftCardRules";
 import Scene from "@/app/components/Scene";
 import GiftCardArt from "@/app/components/GiftCardArt";
 import CopyCode from "./CopyCode";
+import RedeemButton from "./RedeemButton";
+import { isEnabled } from "@/lib/flags";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: `Your gift card · ${brand.shortName}`, robots: { index: false } };
@@ -15,8 +17,13 @@ export const metadata = { title: `Your gift card · ${brand.shortName}`, robots:
 // The token is the secret.
 export default async function GiftPage({ params }: { params: { token: string } }) {
   const card = await giftCardByToken(params.token).catch(() => null);
-  if (!card || card.state === "awaiting") notFound();
+  // Account credit records have no page of their own.
+  if (!card || card.state === "awaiting" || card.kind === "credit") notFound();
   const user = await getApprovedVisitor().catch(() => null);
+  // "Redeem to my account" (switch account_credit): for a signed-in member, on a card that's theirs or not in anyone's account yet.
+  const canRedeem =
+    !!user && card.state === "active" && !card.redeemedAt && card.balance > 0 && (!card.ownerId || card.ownerId === user.id) && (await isEnabled("account_credit").catch(() => false));
+  const redeemedHere = !!card.redeemedAt && !!user && card.ownerId === user.id;
   const isBonus = card.kind === "bonus";
   // Sign-in and the membership request open with this card's email filled in.
   const emailQ = card.toEmail ? `&email=${encodeURIComponent(card.toEmail)}` : "";
@@ -27,7 +34,7 @@ export default async function GiftPage({ params }: { params: { token: string } }
       <main className="gift-open-page">
         <div className="gift-kicker">{brand.name} · {brand.members}</div>
         <h1>{isBonus ? "Your bonus credit" : `${card.fromName} sent you a gift`}</h1>
-        <GiftCardArt occasion={card.occasion} amount={card.amount} toName={card.toName} fromName={card.fromName} bonus={isBonus} reveal />
+        <GiftCardArt occasion={card.occasion} design={isBonus ? undefined : card.design} amount={card.amount} toName={card.toName} fromName={card.fromName} bonus={isBonus} reveal />
 
         <section className="gift-open-panel">
           {card.note && !isBonus && (
@@ -41,6 +48,17 @@ export default async function GiftPage({ params }: { params: { token: string } }
             <p className="gift-open-text">
               This gift card is no longer active. Questions? Email{" "}
               <a href={`mailto:${brand.supportEmail}`}>{brand.supportEmail}</a>.
+            </p>
+          ) : card.redeemedAt ? (
+            <p className="gift-open-text">
+              {redeemedHere ? "This card was redeemed to your account credit" : "This card was redeemed to a member's account credit"} on{" "}
+              {new Date(card.redeemedAt).toLocaleDateString("en-US", { timeZone: brand.timezone, month: "long", day: "numeric" })}.
+              {redeemedHere && (
+                <>
+                  {" "}
+                  <a href="/gallery?giftcards=1">See your account credit</a>.
+                </>
+              )}
             </p>
           ) : (
             <>
@@ -56,6 +74,8 @@ export default async function GiftPage({ params }: { params: { token: string } }
               <p className="gift-open-text">
                 Spend it in {brand.members}, our members&apos; shop. Once it&apos;s in your account it comes off automatically at checkout.
               </p>
+
+              {canRedeem && <RedeemButton token={card.token} balance={card.balance} />}
 
               {user ? (
                 <div className="gift-open-actions">

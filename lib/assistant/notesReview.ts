@@ -2,7 +2,7 @@ import { auditSystem } from "../audit";
 import { isEnabled } from "../flags";
 import { recentDone } from "../todayDone";
 import { getAssistantConfig, managerModelOf } from "./config";
-import { chatCompletion, costOf, gatewayCredential, resolveAnsweringModel, type GatewayMessage } from "./gateway";
+import { chatCompletion, costOf, explainGatewayError, GatewayError, gatewayCredential, resolveAnsweringModel, type GatewayMessage } from "./gateway";
 import { applyReview, getNotes, getRuns, nightlyDue, parseReviewJson, recordRun, reviewMaterial, REVIEW_INSTRUCTIONS, saveReviewResult } from "./learnedNotes";
 import { flushUsage, monthSpend, recordUsage } from "./usage";
 
@@ -13,7 +13,7 @@ const DAILY_KEYS = ["requests", "members", "unpaid", "fulfil", "events", "codes"
  * Nightly from the cron tick, or "Review chats now" in the Assistant tab.
  * Uses the manager model (Assistant → Model & access), counts toward the monthly AI limit, never throws.
  */
-export async function runNotesReview(opts: { trigger: "nightly" | "manual"; req?: Request }): Promise<{ ok: boolean; skipped?: string; summary?: string; added?: number; removed?: number; kept?: number; rejected?: number; error?: string }> {
+export async function runNotesReview(opts: { trigger: "nightly" | "manual"; req?: Request; budgetMs?: number }): Promise<{ ok: boolean; skipped?: string; summary?: string; added?: number; removed?: number; kept?: number; rejected?: number; error?: string }> {
   if (!(await isEnabled("concierge_learning"))) return { ok: false, skipped: "The “Concierge learns from chats” switch is off." };
   if (opts.trigger === "nightly") {
     const last = (await getRuns().catch(() => []))[0];
@@ -52,38 +52,67 @@ export async function runNotesReview(opts: { trigger: "nightly" | "manual"; req?
       { role: "system", content: REVIEW_INSTRUCTIONS },
       { role: "user", content: `PINNED / STAFF NOTES (kept as they are):\n${pinned || "(none)"}\n\nYOUR CURRENT NOTES (revise, keep or drop):\n${mine || "(none yet)"}\n\n${material.text}` },
     ];
+    // Like the manager review: one long try on the manager model (thinking
+    // models can take minutes), then the backup model; a reply that isn't the
+    // list gets one "JSON only" retry if there's time left.
+    const deadline = started + (opts.budgetMs ?? 150_000);
     let costUsd = 0;
-    const ask = async () => {
+    const ask = async (id: string) => {
       const callStarted = Date.now();
+      const left = deadline - callStarted;
+      if (left < 15_000) throw new Error("Ran out of time.");
       const res = await chatCompletion({
         credential,
-        model: reviewModel,
-        fallbackModel: config.fallbackModel,
+        model: id,
         messages: convo,
         // Thinking models spend part of this on reasoning before the JSON.
         maxTokens: 8000,
-        timeoutMs: 25_000, // x2 attempts still fits the 60 s cron
+        timeoutMs: Math.min(left, 150_000),
+        attempts: 1,
       });
-      model = resolveAnsweringModel(res.model, reviewModel, config.fallbackModel);
+      model = resolveAnsweringModel(res.model, id);
       const cost = await costOf(model, res.usage);
       costUsd += cost;
       recordUsage({ audience: "admin", model, inputTokens: res.usage.inputTokens, outputTokens: res.usage.outputTokens, costUsd: cost, toolCalls: 0, latencyMs: Date.now() - callStarted });
       return (res.message.content || "").trim();
     };
+    const why = (err: unknown) => {
+      if (err instanceof Error && /abort/i.test(err.name + err.message)) return "it took too long to answer";
+      if (err instanceof GatewayError) return `${explainGatewayError(err).replace(/\.$/, "")} (${err.message.slice(0, 160)})`;
+      return err instanceof Error ? err.message : "it failed";
+    };
+    const notList = (reply: string) => new Error(reply ? `The model didn't reply with the notes list (it began: “${reply.slice(0, 80)}”).` : "The model's reply was empty — it may have used its whole allowance thinking. Try again, or pick another model.");
 
-    let reply = await ask();
     let raw: unknown;
     try {
-      raw = parseReviewJson(reply);
-    } catch {
-      // One more go if there's time: some models add prose or run out of room.
-      if (Date.now() - started > 30_000) throw new Error(reply ? `The model didn't reply with the notes list (it began: “${reply.slice(0, 80)}”).` : "The model's reply was empty — it may have used its whole allowance thinking. Try again, or pick another model.");
-      convo.push({ role: "assistant", content: reply || "(empty)" }, { role: "user", content: "Reply again with ONLY the JSON object described ({\"notes\":[...],\"summary\":\"...\"}) — no other text, no code fences." });
-      reply = await ask();
+      let reply: string;
+      let using = reviewModel;
+      try {
+        reply = await ask(reviewModel);
+      } catch (err) {
+        const first = why(err);
+        const backup = config.fallbackModel;
+        if (!backup || backup === reviewModel) throw new Error(`${reviewModel.split("/").pop()}: ${first}`);
+        console.warn(`[notes] ${reviewModel} failed (${first}); trying the backup ${backup}`);
+        using = backup;
+        try {
+          reply = await ask(backup);
+        } catch (err2) {
+          throw new Error(`${reviewModel.split("/").pop()}: ${first}. The backup ${backup.split("/").pop()} also failed: ${why(err2)}.`);
+        }
+      }
       try {
         raw = parseReviewJson(reply);
       } catch {
-        throw new Error(reply ? `The model didn't reply with the notes list (it began: “${reply.slice(0, 80)}”).` : "The model's reply was empty — it may have used its whole allowance thinking. Try again, or pick another model.");
+        // One more go if there's time: some models add prose or run out of room.
+        if (deadline - Date.now() < 30_000) throw notList(reply);
+        convo.push({ role: "assistant", content: reply || "(empty)" }, { role: "user", content: "Reply again with ONLY the JSON object described ({\"notes\":[...],\"summary\":\"...\"}) — no other text, no code fences." });
+        reply = await ask(using);
+        try {
+          raw = parseReviewJson(reply);
+        } catch {
+          throw notList(reply);
+        }
       }
     } finally {
       await flushUsage();

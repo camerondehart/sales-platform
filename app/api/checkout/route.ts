@@ -23,6 +23,7 @@ import { recordRisk } from "@/lib/riskLog";
 import { giftWallet, spendBalance, returnHold } from "@/lib/giftCards";
 import { giftApplies } from "@/lib/giftCardRules";
 import crypto from "crypto";
+import { cardOffered } from "@/lib/cardPay";
 
 const SHIPPING_FLAT = 10;
 
@@ -140,36 +141,39 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "We couldn't load today's bundle offers — please try again in a moment." }, { status: 503 });
   }
   const settings = await getSettings();
-  const priced = priceCart(lines, bundles, { enabled: settings.bundleRuleEnabled, minItems: settings.bundleRuleMinItems, percent: settings.bundleRulePercent });
-  const subtotal = priced.subtotal;
-  const discount = priced.discount;
+  const rule = { enabled: settings.bundleRuleEnabled, minItems: settings.bundleRuleMinItems, percent: settings.bundleRulePercent };
+  const base = priceCart(lines, bundles, rule);
+  const subtotal = base.subtotal;
 
-  // A bundle OR a discount code, never both.
-  if (priced.bundleSavings > 0 && body.discountCode?.trim()) {
-    return NextResponse.json(
-      { error: `Discount codes can't be combined with bundle savings (${priced.bundles.map((b) => b.name).join(", ")}). Remove the code to keep the bundle price.` },
-      { status: 400 }
-    );
-  }
-
-  // Discount code — validated server-side against the discounted subtotal
-  let appliedDiscount: Awaited<ReturnType<typeof findDiscountByCode>> = undefined;
-  let codeAmount = 0;
+  // Discount code: checked (dates, uses, minimum) against the cart before any
+  // code, then priced with everything else. No stacking: each
+  // item gets its one best discount, so a code only counts where it beats the
+  // item's own sale, BOGO, bundle or the cart rule, and isn't used at all when
+  // the cart's own deals already save more.
+  let validCode: Awaited<ReturnType<typeof findDiscountByCode>> = undefined;
   if (!isInquiry && body.discountCode?.trim()) {
     const found = await findDiscountByCode(body.discountCode);
-    const check = validateDiscount(found, Math.max(0, subtotal - discount), user.id, memberCodeCap(user));
+    const check = validateDiscount(found, Math.max(0, subtotal - base.discount), user.id, memberCodeCap(user));
     if (!check.ok) {
       return NextResponse.json({ error: check.error }, { status: 400 });
     }
-    appliedDiscount = check.discount;
-    codeAmount = check.amount;
+    validCode = check.discount;
   }
+  const priced = validCode ? priceCart(lines, bundles, rule, undefined, { type: validCode.type, value: validCode.value, cap: memberCodeCap(user) }) : base;
+  const discount = priced.discount;
+  const codeAmount = priced.codeSavings;
+  const appliedDiscount = codeAmount > 0 ? validCode : undefined;
 
   // Loyalty redemption — validated against the member's real balance
   let pointsRedeemed = 0;
   let pointsCredit = 0;
   if (!isInquiry && Number(body.redeemPoints) > 0) {
-    const remaining = Math.max(0, subtotal - discount - codeAmount);
+    // Points are a discount too, so they never stack: they only
+    // pay for items with no other discount (no sale, BOGO, bundle, cart rule or code).
+    const remaining = Math.max(0, Math.min(priced.fullPriceLeft, subtotal - discount - codeAmount));
+    if (remaining <= 0) {
+      return NextResponse.json({ error: "Points can only pay for items that aren't already discounted, and everything in this order already has a discount. Remove the points to place it." }, { status: 400 });
+    }
     const check = await validateRedemption(user, Number(body.redeemPoints), remaining);
     if (!check.ok) {
       return NextResponse.json({ error: check.error }, { status: 400 });
@@ -187,6 +191,7 @@ export async function POST(req: Request) {
   // key the order keeps, and put back if the order doesn't save or is cancelled.
   let giftApplied = 0;
   let giftHold: string | undefined;
+  let creditApplied = 0;
   // Applied automatically: any balance comes off at checkout.
   if (!isInquiry && beforeGift > 0 && (await isEnabled("gift_cards").catch(() => false))) {
     const wallet = await giftWallet(user);
@@ -195,6 +200,7 @@ export async function POST(req: Request) {
       giftHold = `hold_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
       const spent = await spendBalance(user, giftApplied, giftHold, "Spent on an order");
       if (!spent.ok) return NextResponse.json({ error: spent.error }, { status: 409 });
+      creditApplied = spent.fromCredit || 0;
     }
   }
   const total = Math.round(Math.max(0, beforeGift - giftApplied) * 100) / 100;
@@ -205,7 +211,7 @@ export async function POST(req: Request) {
   const visitor = await getVisitor().catch(() => null);
   const ambassador =
     !isInquiry && !visitor?.as && (await isEnabled("ambassador_pages").catch(() => false))
-      ? await creditFor({ ref: body.ambassador, discountCode: appliedDiscount?.code, email: user.email, pastOrders: getOrders })
+      ? await creditFor({ ref: body.ambassador, discountCode: validCode?.code, email: user.email, pastOrders: getOrders })
       : undefined;
 
   // Stock counts (switch on): take the units; lines at 0 are marked restocking.
@@ -231,7 +237,7 @@ export async function POST(req: Request) {
     bundleSavings: priced.bundleSavings > 0 ? priced.bundleSavings : undefined,
     bundles: priced.bundles.length ? priced.bundles : undefined,
     total,
-    ...(giftApplied > 0 ? { giftCardApplied: giftApplied, giftHold } : {}),
+    ...(giftApplied > 0 ? { giftCardApplied: giftApplied, giftHold, ...(creditApplied > 0 ? { accountCreditApplied: creditApplied } : {}) } : {}),
     note: note?.slice(0, 2000) || undefined,
     isInquiry,
     // Fully paid by gift card: nothing to collect, so it's paid already.
@@ -369,7 +375,9 @@ export async function POST(req: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, orderId: order.id, emailed, ...(giftApplied > 0 ? { giftApplied, paidByGift } : {}) });
+  // Card / Apple Pay only when every item is a public-shop product (lib/cardPay.ts).
+  const card = !paidByGift && (await cardOffered(order)) ? { cardToken: order.paymentToken, cardTotal: order.total } : {};
+  return NextResponse.json({ ok: true, orderId: order.id, emailed, ...(giftApplied > 0 ? { giftApplied, paidByGift } : {}), ...card });
 }
 
 // Put a warning banner at the top of an email's body (or the start, if it has no <body>).

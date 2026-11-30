@@ -17,7 +17,7 @@ export const metadata = {
  * §14; bump EFFECTIVE when it changes. The 12-month / 7-year retention
  * periods come from the lawyer's draft; the business confirms them.
  */
-const EFFECTIVE = "November 24, 2026";
+const EFFECTIVE = "November 30, 2026";
 const SUPPORT = brand.supportEmail;
 const AGE = brand.minimumAge || 18;
 const HOST = brand.siteUrl.replace(/^https?:\/\//, "").replace(/^www\./, "");
@@ -41,7 +41,7 @@ const COLLECT: Array<[string, string, string]> = [
   ["Email activity", "Whether our emails are opened and which links are clicked", "When you open our emails"],
   ["Site information", "Pages viewed, products looked at, which link or code brought you here and country, counted as daily totals. Your browser remembers a creator's page you came through", "Automatically, as you use the site. We don't keep a record of individual visits"],
   ["Fraud checks", "The internet (IP) address, browser type and country a membership request or an order came from", "When you request membership or place an order. We use it only to spot fake accounts and fake orders, and a person on our team reviews anything it flags"],
-  ["Gift cards", "When you send a gift card: the recipient's name and email, the name you sign it with, your note and the occasion. For each card: its code, balance and where it was spent", "When you buy a gift card, and when a card is used at checkout. We use the recipient's email only to send them the card and put it in their account"],
+  ["Gift cards", "When you send a gift card: the recipient's name and email, the name you sign it with, your note and the occasion. For each card: its code, balance and where it was spent, and if you redeem it to your account, your account credit and its history", "When you buy a gift card, and when a card is used at checkout. We use the recipient's email only to send them the card and put it in their account"],
   ["Ambassador accounts", "For our ambassadors: the member email we link to their ambassador page, so they can sign in to their ambassador panel. If an ambassador isn't a member yet, we make their member account from their name and email and send them a link to choose a password. Ambassadors sign in the same ways as members", "When we set up or invite an ambassador to their panel"],
   ["Retail store accounts", "For shops that stock our products: the store's name, a contact name and phone, each login's name and email, the stock requests the store sends (products, quantities and notes) and what we've shipped to it. Store logins sign in the same ways as members", "When we set up a store's portal account, and when the store uses it"],
   ["Approximate area when you sign in", "The rough area (about city level) that your internet (IP) address points to", "When you open the members' area. Used only to decide whether to tell you about our events near you. The area isn't stored: we only note that you've seen the note"],
@@ -93,15 +93,23 @@ const NIGHT_COLLECT: [string, string, string] = [
 ];
 const NIGHT_KEEP: [string, string] = ["Approximate area for the evening look", "Not kept"];
 
+// With custom gift card designs on (switch gift_card_designer), the
+// Gift cards row also covers the description a buyer types for their own design.
+const GIFT_DESIGN_NOTE = ". If you design your own card, the description you type and the words for the card; our Concierge's technology provider uses the description only to design the card";
+
 export default async function PrivacyPage() {
   const stores = await isEnabled("store_locator").catch(() => false);
   const gifts = await isEnabled("gift_cards").catch(() => false);
+  // Pay by card / Apple Pay through Stripe (switch card_payments, lib/cardPay.ts).
+  const cards = await isEnabled("card_payments").catch(() => false);
   const signInMap = await isEnabled("login_map").catch(() => false);
   const collect0 = signInMap ? COLLECT.map((r) => (r[0] === AREA_COLLECT[0] ? AREA_COLLECT : r[0] === SITE_COLLECT[0] ? SITE_COLLECT : r)) : COLLECT;
   const keep0 = signInMap ? KEEP.map((r) => (r[0] === AREA_KEEP[0] ? AREA_KEEP : r[0] === SITE_KEEP[0] ? SITE_KEEP : r)) : KEEP;
   const nightOn = brand.decor === "meadow" && (await isEnabled("night_sky").catch(() => false));
   const keep = nightOn ? [...keep0, NIGHT_KEEP] : keep0;
-  const collect = nightOn ? [...collect0.slice(0, -1), NIGHT_COLLECT, collect0[collect0.length - 1]] : collect0;
+  const collect1 = nightOn ? [...collect0.slice(0, -1), NIGHT_COLLECT, collect0[collect0.length - 1]] : collect0;
+  const giftDesign = await isEnabled("gift_card_designer").catch(() => false);
+  const collect = giftDesign ? collect1.map((r) => (r[0] === "Gift cards" ? ([r[0], r[1] + GIFT_DESIGN_NOTE, r[2]] as typeof r) : r)) : collect1;
   return (
     <div className="shell">
       <header className="masthead">
@@ -169,6 +177,7 @@ export default async function PrivacyPage() {
             <li>The technology provider that powers our Concierge, which processes chat, voice and photos to generate answers</li>
             <li>Shipping carriers and our shipping-label service</li>
             <li>Payment apps you choose to use, such as {PAY_TEXT}, which have their own privacy policies</li>
+            {cards && <li>Stripe, our card payment processor, when you pay by card, Apple Pay or Google Pay: it receives your card details directly (we never see them) plus the order number, amount and your email, under its own privacy policy</li>}
             <li>Map and address-lookup services, for the store map</li>
           </ul>
           <p>

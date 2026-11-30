@@ -10,6 +10,7 @@ import { updateOrder, isCompleted, type Order } from "./orders";
 import { findUserByEmail } from "./users";
 import { activateForOrder, voidForOrder, markEmailed, returnHold, retakeHold, type GiftCard } from "./giftCards";
 import { giftMoney, GIFT_OCCASIONS } from "./giftCardRules";
+import { designBackground, designMark } from "./giftDesign";
 
 export function siteUrlFrom(req?: Request): string {
   const env = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "");
@@ -27,10 +28,12 @@ const EMAIL_LOOK: Record<string, { bg: string; ink: string; accent: string; mark
 };
 
 function cardBlock(c: GiftCard): string {
-  const look = EMAIL_LOOK[c.occasion] || EMAIL_LOOK["just-because"];
-  const line = c.kind === "bonus" ? "Bonus credit" : GIFT_OCCASIONS.find((o) => o.key === c.occasion)?.line || "A gift for you";
+  // A custom design: its own colours and words, still like the others.
+  const d = c.kind === "gift" && c.occasion === "custom" ? c.design : undefined;
+  const look = d ? { bg: designBackground(d), ink: d.ink, accent: d.accent, mark: designMark(d), solid: d.bg[1] } : { ...(EMAIL_LOOK[c.occasion] || EMAIL_LOOK["just-because"]), solid: "#85ba45" };
+  const line = c.kind === "bonus" ? "Bonus credit" : d ? d.line : GIFT_OCCASIONS.find((o) => o.key === c.occasion)?.line || "A gift for you";
   return `
-  <div style="background:#85ba45;background:${look.bg};border-radius:16px;padding:22px 24px;color:${look.ink};font-family:'Libre Baskerville',Georgia,serif;">
+  <div style="background:${look.solid};background:${look.bg};border-radius:16px;padding:22px 24px;color:${look.ink};font-family:'Libre Baskerville',Georgia,serif;">
     <div style="font-size:12px;letter-spacing:0.2em;text-transform:uppercase;opacity:0.8;font-family:Arial,sans-serif;">${escapeHtml(brand.shortName)} &middot; Gift card</div>
     <div style="font-size:26px;font-style:italic;margin:14px 0 4px;">${look.mark} ${escapeHtml(line)}</div>
     <div style="font-size:15px;">For ${escapeHtml(c.toName)}${c.kind === "gift" ? ` &middot; from ${escapeHtml(c.fromName)}` : ""}</div>

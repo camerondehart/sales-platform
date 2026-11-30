@@ -4,6 +4,8 @@
  * suggests, and staff confirm every match.
  *
  *  strong — the note (or email) has the order's #ref, e.g. "#4K9Q2X"
+ *  medium — the note has the #ref with 0/O or 1/I/L mixed up (e.g. "03I3X0" for
+ *           "O3I3XO") AND the amount matches
  *  medium — exact amount AND the payer's name matches the customer
  *  weak   — exact amount only: shown in the Venmo inbox, never suggested
  * When the ref's order and the amount disagree it's still strong, but flagged,
@@ -55,6 +57,9 @@ export function namesMatch(venmoName: string, customerName: string): boolean {
 
 const sameMoney = (a: number, b: number) => Math.abs(a - b) < 0.005;
 
+/** A ref with the look-alike characters folded together: O→0, I and L→1. */
+export const looseRef = (ref: string) => ref.toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1");
+
 /** "#4K9Q2X" anywhere, or a bare 6-character ref in the note itself. */
 export function refsIn(p: MatchPayment): string[] {
   const out = new Set<string>();
@@ -80,10 +85,26 @@ export function matchPayment(p: MatchPayment, orders: MatchOrder[]): Match {
     };
   }
   const sameAmount = orders.filter((o) => sameMoney(o.total, p.amount));
+  // People often type a zero for the letter O, or a one for I or L.
+  let loose: MatchOrder[] = [];
+  if (!refHits.length) {
+    const typed = refsIn(p);
+    loose = orders.filter((o) => typed.some((r) => looseRef(r) === looseRef(refOf(o.id))));
+    const looseSame = loose.filter((o) => sameMoney(o.total, p.amount));
+    if (looseSame.length === 1) {
+      const o = looseSame[0];
+      const t = typed.find((r) => looseRef(r) === looseRef(refOf(o.id)));
+      return { strength: "medium", orderId: o.id, candidates: [], why: `Note has #${t}, which looks like #${refOf(o.id)} (0/O or 1/I mixed up), and the amount matches` };
+    }
+  }
   const named = sameAmount.filter((o) => namesMatch(p.payer, o.userName));
   if (refHits.length > 1) return { strength: "weak", candidates: refHits.map((o) => o.id), why: "The note mentions more than one order" };
   if (named.length === 1) return { strength: "medium", orderId: named[0].id, candidates: [], why: `Same amount, and ${p.payer} looks like ${named[0].userName}` };
   if (named.length > 1) return { strength: "weak", candidates: named.map((o) => o.id), why: `${named.length} unpaid orders from that name for that amount` };
+  if (loose.length) {
+    const ids = Array.from(new Set([...loose, ...sameAmount].map((o) => o.id)));
+    return { strength: "weak", candidates: ids, why: `The note has a code that looks like #${refOf(loose[0].id)} (0/O or 1/I mixed up), ${loose.some((o) => sameMoney(o.total, p.amount)) ? "on more than one order" : "but the amount doesn't match"}` };
+  }
   if (sameAmount.length) return { strength: "weak", candidates: sameAmount.map((o) => o.id), why: `Only the amount matches (${sameAmount.length} order${sameAmount.length === 1 ? "" : "s"})` };
   return { strength: "none", candidates: [], why: "No unpaid order has this amount or #ref" };
 }

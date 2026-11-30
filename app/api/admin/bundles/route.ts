@@ -5,7 +5,7 @@ import { cleanBundle, createBundle, deleteBundle, listBundles, updateBundle } fr
 import { getProducts } from "@/lib/storage";
 import { getOrders } from "@/lib/orders";
 import { setSavings } from "@/lib/bundles";
-import { effectivePrice, parsePrice } from "@/lib/pricing";
+import { parsePrice } from "@/lib/pricing";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   if (!(await isAdmin())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const [bundles, products, orders] = await Promise.all([listBundles(), getProducts(), getOrders()]);
-  const unit = new Map(products.map((p) => [p.id, parsePrice(effectivePrice(p))]));
+  // Bundles are priced from regular prices (no stacking on sale prices).
+  const unit = new Map(products.map((p) => [p.id, parsePrice(p.price)]));
   const stats = new Map<string, { orders: number; sets: number; savings: number; sales: number }>();
   for (const o of orders) {
     if (!o.bundles?.length || o.status === "cancelled") continue;

@@ -15,6 +15,7 @@ import { ambassadorCodes, creditFor } from "@/lib/ambassadors";
 import { findDiscountByCode, recordDiscountUse, validateDiscount, worksInPublicShop } from "@/lib/discounts";
 import { isEnabled } from "@/lib/flags";
 import { recordRisk } from "@/lib/riskLog";
+import { cardOffered } from "@/lib/cardPay";
 
 const SHIPPING_FLAT = 10;
 
@@ -81,34 +82,33 @@ export async function POST(req: Request) {
     console.error("[retail checkout] couldn't read bundles", err);
     return NextResponse.json({ error: "We couldn't load today's bundle offers — please try again in a moment." }, { status: 503 });
   }
-  const priced = priceCart(lines, bundles, null);
-  const subtotal = priced.subtotal;
+  const base = priceCart(lines, bundles, null);
+  const subtotal = base.subtotal;
   const ambOn = await isEnabled("ambassador_pages").catch(() => false);
 
   // Discount code: only codes marked for the public shop, or a live ambassador's code.
-  // Same rules as members: a bundle OR a code, checked here against the real cart.
+  // No stacking, same as members: each item gets its one best
+  // discount, so the code only counts where it beats the item's own deal.
   const codeIn = typeof body.discountCode === "string" ? body.discountCode.trim() : "";
-  let appliedDiscount: Awaited<ReturnType<typeof findDiscountByCode>> = undefined;
-  let codeAmount = 0;
+  let validCode: Awaited<ReturnType<typeof findDiscountByCode>> = undefined;
   const customerId = `guest_${email.trim().toLowerCase()}`;
   if (codeIn) {
-    if (priced.bundleSavings > 0) {
-      return NextResponse.json({ error: `Discount codes can't be combined with bundle savings (${priced.bundles.map((b) => b.name).join(", ")}). Remove the code to keep the bundle price.` }, { status: 400 });
-    }
     const found = await findDiscountByCode(codeIn);
     if (!found || !worksInPublicShop(found, ambOn ? await ambassadorCodes() : new Set())) {
       return NextResponse.json({ error: "That code isn't valid in the shop." }, { status: 400 });
     }
-    const check = validateDiscount(found, Math.max(0, subtotal - priced.discount), customerId);
+    const check = validateDiscount(found, Math.max(0, subtotal - base.discount), customerId);
     if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 });
-    appliedDiscount = check.discount;
-    codeAmount = check.amount;
+    validCode = check.discount;
   }
+  const priced = validCode ? priceCart(lines, bundles, null, undefined, { type: validCode.type, value: validCode.value }) : base;
+  const codeAmount = priced.codeSavings;
+  const appliedDiscount = codeAmount > 0 ? validCode : undefined;
   const discount = Math.round((priced.discount + codeAmount) * 100) / 100;
   const total = Math.max(0, subtotal - discount + shippingCost);
 
   // Ambassador pages: credit the ambassador whose page they came from (attribution only).
-  const ambassador = ambOn ? await creditFor({ ref: body.ambassador, discountCode: appliedDiscount?.code, email: String(email).trim(), pastOrders: getOrders }) : undefined;
+  const ambassador = ambOn ? await creditFor({ ref: body.ambassador, discountCode: validCode?.code, email: String(email).trim(), pastOrders: getOrders }) : undefined;
 
   // Stock counts (switch on): take the units; lines at 0 are marked restocking.
   const stock = await reserveForOrder(orderItems, retailMap);
@@ -214,5 +214,7 @@ export async function POST(req: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, orderId: order.id, emailed });
+  // Pay by card / Apple Pay right away (lib/cardPay.ts), when switched on.
+  const card = (await cardOffered(order)) ? { cardToken: order.paymentToken, cardTotal: order.total } : {};
+  return NextResponse.json({ ok: true, orderId: order.id, emailed, ...card });
 }

@@ -161,6 +161,15 @@ const check = (name, ok, d) => { ok ? pass++ : fail++; console.log(`${ok ? "PASS
   check("match: nothing in common → none", m.strength === "none", m);
   m = match.matchPayment({ payer: "X", amount: 64, note: "", text: "See transaction https://venmo.com/#4K9Q2X" }, orders);
   check("match: a #ref inside a link doesn't count", m.strength !== "strong", m);
+  // Look-alike characters in the typed ref: 0 for O, 1 for I (order O3I3XO, Nov 27)
+  const lo = [{ id: "ord_9_ffffffo3i3xo", userName: "Nick Test", total: 52, createdAt: now }, { id: "ord_8_gggggg9pp9pp", userName: "Other Person", total: 52, createdAt: now }];
+  m = match.matchPayment({ payer: "Someone Else", amount: 52, note: "order 03I3X0" }, lo);
+  check("match: ref typed with 0 for O → likely match to that order", m.strength === "medium" && m.orderId === lo[0].id && /03I3X0/.test(m.why), m);
+  m = match.matchPayment({ payer: "Someone Else", amount: 52, note: "#0313X0 thanks" }, lo);
+  check("match: ref typed with 0/O and 1/I both mixed up → likely match", m.strength === "medium" && m.orderId === lo[0].id, m);
+  m = match.matchPayment({ payer: "Someone Else", amount: 50, note: "03I3X0" }, lo);
+  check("match: look-alike ref but a different amount → only a hint, listed first", m.strength === "weak" && !m.orderId && m.candidates[0] === lo[0].id, m);
+  check("ref: look-alikes fold together", match.looseRef("O3I3XO") === match.looseRef("03i3x0") && match.looseRef("ABL1") === match.looseRef("AB11") && match.looseRef("ABC") !== match.looseRef("ABD"), null);
   check("names: different first names don't match", !match.namesMatch("John Smith", "Mary Smith"), null);
 
   fs.rmSync(dir, { recursive: true, force: true });

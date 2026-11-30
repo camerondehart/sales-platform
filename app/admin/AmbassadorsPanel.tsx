@@ -81,6 +81,9 @@ function TrialChip({ s }: { s?: AmbassadorStats }) {
   return null;
 }
 
+/** The code picker's "+ Make a new code…" choice (never a real code: codes have no spaces or dots). */
+const NEW_CODE = "__new code__";
+
 export default function AmbassadorsPanel({ products }: { products: Product[] }) {
   const [list, setList] = useState<Ambassador[] | null>(null);
   const [stats, setStats] = useState<Record<string, AmbassadorStats>>({});
@@ -98,6 +101,10 @@ export default function AmbassadorsPanel({ products }: { products: Product[] }) 
   const [openId, setOpenId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // "+ Make a new code…" inside the form: the code being typed, the one just made (green check) and any error.
+  const [newCode, setNewCode] = useState<{ code: string; pct: string } | null>(null);
+  const [madeCode, setMadeCode] = useState<string | null>(null);
+  const [codeErr, setCodeErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [pq, setPq] = useState("");
   const [sort, setSort] = useState<Sort>("owed");
@@ -176,9 +183,39 @@ export default function AmbassadorsPanel({ products }: { products: Product[] }) 
     }
   }
 
+  // Makes the discount code typed in the form (same as Marketing → Discount codes) and picks it.
+  async function makeCode(): Promise<boolean> {
+    if (!form || !newCode) return true;
+    const code = newCode.code.trim().toUpperCase().replace(/\s+/g, "");
+    const pct = Number(newCode.pct);
+    if (!code) { setCodeErr("Type the code first, e.g. SACRED10."); return false; }
+    if (!Number.isFinite(pct) || pct <= 0 || pct > 100) { setCodeErr("Enter a percent off between 1 and 100."); return false; }
+    setBusy(true);
+    setCodeErr(null);
+    try {
+      const r = await fetch("/api/admin/discounts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code, type: "percentage", value: pct, label: form.name.trim() ? `${form.name.trim()} (ambassador)` : "Ambassador code" }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "Couldn't make the code.");
+      const made = (d.discount?.code as string) || code;
+      setCodes((c) => (c.includes(made) ? c : [made, ...c]));
+      setOffers((o) => ({ ...o, [made]: offerText({ type: "percentage", value: pct }) }));
+      set({ discountCode: made });
+      setNewCode(null);
+      setMadeCode(made);
+      return true;
+    } catch (err) {
+      setCodeErr(err instanceof Error ? err.message : "Couldn't make the code.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
+    // A new code typed but not made yet: make it first, so the ambassador is saved with it.
+    if (newCode && newCode.code.trim() && !(await makeCode())) return;
     const t = form.terms;
     const body = {
       id: form.id, name: form.name, slug: form.slug, email: form.email, account: form.account, headline: form.headline, bio: form.bio, photo: form.photo, look: form.look, emoji: form.emoji, showEmoji: form.showEmoji, welcome: form.welcome,
@@ -293,19 +330,53 @@ export default function AmbassadorsPanel({ products }: { products: Product[] }) 
         <div className="amb-form-sec full">Their page</div>
         <div className="field">
           <label htmlFor="amb-name">Name</label>
-          <input id="amb-name" value={form.name} required maxLength={80} onChange={(e) => set({ name: e.target.value, ...(form.slugTouched ? {} : { slug: suggest(e.target.value) }) })} placeholder="Alex Rivera" />
+          <input id="amb-name" value={form.name} required maxLength={80} onChange={(e) => set({ name: e.target.value, ...(form.slugTouched ? {} : { slug: suggest(e.target.value) }) })} placeholder="e.g. Sam Rivera" />
         </div>
         <div className="field">
           <label htmlFor="amb-slug">Page address</label>
           <div className="amb-slug">
             <span>{shown}/</span>
-            <input id="amb-slug" value={form.slug} required maxLength={40} onChange={(e) => set({ slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""), slugTouched: true })} placeholder="alexrivera" />
+            <input id="amb-slug" value={form.slug} required maxLength={40} onChange={(e) => set({ slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""), slugTouched: true })} placeholder="samrivera" />
           </div>
           <div className="field-hint">The link they share. Letters, numbers and dashes. Not shown in the site&rsquo;s menus.</div>
         </div>
+        <div className="field">
+          <label htmlFor="amb-code">Their discount code (optional)</label>
+          <select id="amb-code" value={newCode ? NEW_CODE : form.discountCode} onChange={(e) => { setCodeErr(null); if (e.target.value === NEW_CODE) setNewCode({ code: "", pct: "10" }); else { setNewCode(null); set({ discountCode: e.target.value }); } }}>
+            <option value={NEW_CODE}>+ Make a new code…</option>
+            <option value="">None</option>
+            {form.discountCode && !codes.includes(form.discountCode) && <option value={form.discountCode}>{form.discountCode} (not active)</option>}
+            {codes.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+          {newCode && (
+            <div className="amb-newcode" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); makeCode(); } }}>
+              <input id="amb-newcode" aria-label="New code" value={newCode.code} maxLength={40} autoFocus onChange={(e) => setNewCode({ ...newCode, code: e.target.value.toUpperCase().replace(/\s+/g, "") })} placeholder="e.g. SACRED10" />
+              <span className="amb-newcode-pct"><input id="amb-newcode-pct" aria-label="Percent off" inputMode="decimal" value={newCode.pct} onChange={(e) => setNewCode({ ...newCode, pct: e.target.value })} /> % off</span>
+              <button type="button" className="esc-btn primary" onClick={() => makeCode()} disabled={busy || !newCode.code.trim()}>Make code</button>
+            </div>
+          )}
+          {codeErr && <div className="ap-bad amb-newcode-msg" role="alert">{codeErr}</div>}
+          {!newCode && madeCode && madeCode === form.discountCode && <div className="ap-ok amb-newcode-msg" role="status">✓ {madeCode} is saved and picked</div>}
+          <div className="field-hint">
+            {newCode
+              ? "Type the code they'll share and how much it takes off. Make code saves it straight away (Save does too), and it works in the members' and public shops. Change it later under Marketing → Discount codes."
+              : <>Anyone who uses it (members or the public shop) is credited to them, and it&rsquo;s filled in for people who come through their page. Pick one, or choose <strong>+ Make a new code…</strong> to make one here.</>}
+          </div>
+        </div>
+        <div className="field">
+          <label>Their community&rsquo;s discount</label>
+          <div className="amb-derived">
+            {form.discountCode
+              ? offers[form.discountCode]
+                ? <><strong>{offers[form.discountCode]}</strong> with {form.discountCode}</>
+                : <>Set by {form.discountCode}</>
+              : "None: link a code to give their community a discount."}
+          </div>
+          <div className="field-hint">Always the same as their code. To change it, edit the code under Marketing → Discount codes.</div>
+        </div>
         <div className="field full">
           <label htmlFor="amb-headline">Headline (optional)</label>
-          <input id="amb-headline" value={form.headline} maxLength={120} onChange={(e) => set({ headline: e.target.value })} placeholder={`${form.name.split(" ")[0] || "Alex"}'s favorites`} />
+          <input id="amb-headline" value={form.headline} maxLength={120} onChange={(e) => set({ headline: e.target.value })} placeholder={`${form.name.split(" ")[0] || "Sam"}'s favorites`} />
         </div>
         <div className="field full">
           <label htmlFor="amb-look">Page look &amp; welcome</label>
@@ -413,36 +484,16 @@ export default function AmbassadorsPanel({ products }: { products: Product[] }) 
         <div className="amb-form-sec full">Their terms</div>
         <div className="field">
           <label htmlFor="amb-email">Their email (for progress reports)</label>
-          <input id="amb-email" type="email" value={form.email} maxLength={200} onChange={(e) => set({ email: e.target.value })} placeholder="alex@example.com" />
+          <input id="amb-email" type="email" value={form.email} maxLength={200} onChange={(e) => set({ email: e.target.value })} placeholder="sam@example.com" />
         </div>
         <div className="field">
           <label htmlFor="amb-account">Panel sign-in (their member email)</label>
-          <input id="amb-account" type="email" value={form.account} maxLength={200} onChange={(e) => set({ account: e.target.value })} placeholder={form.email || "toni@example.com"} />
+          <input id="amb-account" type="email" value={form.account} maxLength={200} onChange={(e) => set({ account: e.target.value })} placeholder={form.email || "sam@example.com"} />
           <div className="field-hint">
             They sign in as this member (password, emailed code or Face ID) and land on their own Ambassador panel: their link, code, terms, numbers, orders (no customer names) and their picks. They can still shop. No member account yet? Save, then press <strong>Invite to their panel</strong> on their page here.
             {form.email && !form.account && <> <button type="button" className="ap-linkbtn" onClick={() => set({ account: form.email })}>Use {form.email}</button></>}
             {panelOn === false && <> Turn on <strong>Ambassador panel</strong> in Settings → Feature switches first.</>}
           </div>
-        </div>
-        <div className="field">
-          <label htmlFor="amb-code">Their discount code (optional)</label>
-          <select id="amb-code" value={form.discountCode} onChange={(e) => set({ discountCode: e.target.value })}>
-            <option value="">None</option>
-            {form.discountCode && !codes.includes(form.discountCode) && <option value={form.discountCode}>{form.discountCode} (not active)</option>}
-            {codes.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <div className="field-hint">Anyone who uses it (members or the public shop) is credited to them, and it&rsquo;s filled in for people who come through their page. Make the code under Marketing → Discount codes.</div>
-        </div>
-        <div className="field">
-          <label>Their community&rsquo;s discount</label>
-          <div className="amb-derived">
-            {form.discountCode
-              ? offers[form.discountCode]
-                ? <><strong>{offers[form.discountCode]}</strong> with {form.discountCode}</>
-                : <>Set by {form.discountCode}</>
-              : "None: link a code to give their community a discount."}
-          </div>
-          <div className="field-hint">Always the same as their code. To change it, edit the code under Marketing → Discount codes.</div>
         </div>
         <div className="field">
           <label htmlFor="amb-rate">Commission %</label>
@@ -495,8 +546,9 @@ export default function AmbassadorsPanel({ products }: { products: Product[] }) 
         </div>
       </div>
       <div className="store-form-actions">
-        <button type="submit" className="esc-btn primary" disabled={busy}>{busy ? "Saving…" : form.id ? "Save changes" : "Create"}</button>
-        <button type="button" className="esc-btn" onClick={() => { setForm(null); setMsg(null); }} disabled={busy}>Cancel</button>
+        <button type="submit" className="esc-btn primary" disabled={busy}>{busy ? "Saving…" : form.id ? "Save changes" : <>Save<span className="amb-save-more"> new ambassador</span></>}</button>
+        <button type="button" className="esc-btn" onClick={() => { setForm(null); setMsg(null); setNewCode(null); setMadeCode(null); setCodeErr(null); }} disabled={busy}>Cancel</button>
+        {msg && !msg.ok && <span className="ap-bad amb-form-err" role="alert">{msg.text}</span>}
       </div>
     </form>
   );
@@ -548,7 +600,7 @@ export default function AmbassadorsPanel({ products }: { products: Product[] }) 
         </div>
         <div className="amb-detail-actions">
           <button className="esc-btn primary" onClick={() => { setReport({ period: "this-month", note: "", signoff: "", testTo: "" }); setPreview(null); }} disabled={busy}><Glyph name="mail" /> Email a progress report</button>
-          <button className="esc-btn" onClick={() => { setForm(toForm(open)); setMsg(null); setPq(""); top(); }}>Edit</button>
+          <button className="esc-btn" onClick={() => { setForm(toForm(open)); setMsg(null); setPq(""); setNewCode(null); setMadeCode(null); setCodeErr(null); top(); }}>Edit</button>
           <button className="esc-btn" onClick={() => call("PUT", { ...open, active: !open.active }, open.active ? `${open.name}'s page is off.` : `${open.name}'s page is live.`)} disabled={busy}>{open.active ? "Turn off" : "Turn on"}</button>
           <button className="esc-btn danger" onClick={() => remove(open)} disabled={busy}>Delete</button>
         </div>
@@ -704,7 +756,7 @@ export default function AmbassadorsPanel({ products }: { products: Product[] }) 
             </div>
           )}
           <div className="amb-toolbar">
-            <button type="button" className="esc-btn primary" onClick={() => { setForm(blank()); setMsg(null); setPq(""); }}>+ Add an ambassador</button>
+            <button type="button" className="esc-btn primary" onClick={() => { setForm(blank()); setMsg(null); setPq(""); setNewCode(null); setMadeCode(null); setCodeErr(null); }}>+ Add an ambassador</button>
             {(list || []).length > 1 && (
               <label className="amb-sort">Sort
                 <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>

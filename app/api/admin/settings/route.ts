@@ -35,9 +35,10 @@ async function POST_handler(req: Request) {
     giftBonusPer: (v: any) => Math.min(500, Math.round(num(v, 5, 0) * 100) / 100),
     giftBonusStep: (v: any) => Math.min(1000, Math.max(1, Math.floor(num(v, 50, 1)))),
     giftBonusMax: (v: any) => Math.min(500, Math.round(num(v, 20, 0) * 100) / 100),
+    giftCardTile: (v: any) => !!v,
   };
   // Saved only when sent (the dashboard's loyalty form doesn't send them).
-  const ownForms: Key[] = ["packagingOz", "giftBonusEnabled", "giftBonusPer", "giftBonusStep", "giftBonusMax"];
+  const ownForms: Key[] = ["packagingOz", "giftBonusEnabled", "giftBonusPer", "giftBonusStep", "giftBonusMax", "giftCardTile"];
   type Key = keyof typeof clean;
   const keys = Object.keys(clean) as Key[];
 

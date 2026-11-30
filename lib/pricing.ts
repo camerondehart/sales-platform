@@ -105,14 +105,18 @@ export function effectivePrice(product: Priced): string {
 }
 
 /**
- * Quantity-based discount for a cart line (currently BOGO):
- * every 2nd item gets promo.percent off the unit price.
+ * Quantity-based discount for a cart line (currently BOGO), on top of the
+ * line's unit price. No stacking: BOGO is worked out on the
+ * regular price and the line gets whichever is better, BOGO or its sale
+ * price, so this is only what BOGO saves beyond the sale price (often 0).
  */
 export function lineDiscount(product: Priced, quantity: number): number {
   const p = deal(product);
   if (p.promo?.type === "bogo" && p.promo.percent > 0 && quantity >= 2) {
-    const unit = parsePrice(effectivePrice(p));
-    return capPercentOff(Math.round(Math.floor(quantity / 2) * unit * (p.promo.percent / 100) * 100) / 100);
+    const reg = parsePrice(p.price);
+    const bogo = capPercentOff(Math.round(Math.floor(quantity / 2) * reg * (p.promo.percent / 100) * 100) / 100);
+    const sale = Math.max(0, reg - parsePrice(effectivePrice(p))) * quantity;
+    return Math.max(0, Math.round((bogo - sale) * 100) / 100);
   }
   return 0;
 }

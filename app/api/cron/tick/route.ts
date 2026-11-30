@@ -61,7 +61,7 @@ export async function GET(req: Request) {
   // The Concierge's nightly notes review (switch "Concierge learns from chats";
   // once a day, 1–5am local). Logs its own Activity entry.
   try {
-    const nr = await runNotesReview({ trigger: "nightly", req });
+    const nr = await runNotesReview({ trigger: "nightly", req, budgetMs: 200_000 });
     if (!nr.skipped) out.notesReview = nr;
   } catch (err) {
     failures.push(`notes review: ${err instanceof Error ? err.message : err}`);
@@ -79,7 +79,8 @@ export async function GET(req: Request) {
   // Site manager review (switch "Site manager review"; once a day, 5–8am
   // Pacific, outside the notes review's hours). Logs its own Activity entry.
   try {
-    const mr = await runManagerReview({ trigger: "nightly", req, budgetMs: 200_000 });
+    // Never both long reviews in one tick (5-minute limit): the manager waits for the next tick.
+    const mr = out.notesReview ? { ok: true, skipped: "notes review ran this tick", error: undefined } : await runManagerReview({ trigger: "nightly", req, budgetMs: 200_000 });
     if (!mr.skipped) out.managerReview = { ok: mr.ok, error: mr.error };
   } catch (err) {
     failures.push(`manager review: ${err instanceof Error ? err.message : err}`);

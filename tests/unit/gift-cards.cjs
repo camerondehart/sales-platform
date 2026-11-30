@@ -28,5 +28,8 @@ check("balance covers up to the order", g.giftApplies(100, 50) === 50 && g.giftA
 check("balance rounds to cents", g.giftApplies(10.004, 99) === 10);
 check("unknown occasion falls back to Just because", g.occasionOf("nope") === "just-because" && g.occasionOf("birthday") === "birthday");
 check("money: $50 and $12.50", g.giftMoney(50) === "$50" && g.giftMoney(12.5) === "$12.50");
+check("order line: gift card only", g.giftLineLabel(40, 0) === "Gift card" && g.giftLineLabel(40) === "Gift card");
+check("order line: all from account credit", g.giftLineLabel(40, 40) === "Account credit");
+check("order line: both", g.giftLineLabel(40, 15) === "Gift card & credit");
 console.log(`${pass}/${pass + fail} passed`);
 process.exit(fail ? 1 : 0);

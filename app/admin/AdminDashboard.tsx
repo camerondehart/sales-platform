@@ -37,6 +37,7 @@ import FaqPanel from "./FaqPanel";
 import EntrancePanel from "./EntrancePanel";
 import EventsNotePanel, { EventNoteControls } from "./EventsNotePanel";
 import GiftCardsPanel from "./GiftCardsPanel";
+import { giftLineLabel } from "@/lib/giftCardRules";
 import SiteRequestsPanel from "./SiteRequestsPanel";
 import SuspiciousPanel from "./SuspiciousPanel";
 import ShippingWeights from "./ShippingWeights";
@@ -1065,6 +1066,26 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
   const [stMinRedeem, setStMinRedeem] = useState(100);
   const [stSaving, setStSaving] = useState(false);
   const [stMsg, setStMsg] = useState("");
+  // Products tab: show the gift card as a box in the shop grid (settings giftCardTile).
+  const [giftTile, setGiftTile] = useState(false);
+  const [giftTileMsg, setGiftTileMsg] = useState("");
+  async function saveGiftTile(on: boolean) {
+    setGiftTile(on);
+    setGiftTileMsg("Saving…");
+    try {
+      const res = await adminFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ partial: true, giftCardTile: on }),
+      });
+      if (!res.ok) throw new Error();
+      setGiftTileMsg("✓ Saved");
+    } catch {
+      setGiftTile(!on);
+      setGiftTileMsg("Could not save. Try again.");
+    }
+    setTimeout(() => setGiftTileMsg(""), 3000);
+  }
 
   // Named so the assistant can reload it after a confirmed change — otherwise
   // this form would still hold the old values and saving it would undo that.
@@ -1080,6 +1101,7 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
         setStPointsPerDollar(s.pointsPerDollar ?? 1);
         setStPointsPerDollarRedeemed(s.pointsPerDollarRedeemed ?? 100);
         setStMinRedeem(s.minPointsToRedeem ?? 100);
+        setGiftTile(!!s.giftCardTile);
       })
       .catch(() => {});
   useEffect(() => {
@@ -3458,6 +3480,15 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
           </div>
         </div>
 
+        <label className="catalog-gift-tile">
+          <input type="checkbox" checked={giftTile} onChange={(e) => void saveGiftTile(e.target.checked)} />
+          <span>
+            Show gift cards in the shop as a product box
+            <small>Adds a Gift card box at the end of the members&rsquo; shop that opens the Gift cards page. Needs the Gift cards switch on.</small>
+          </span>
+          {giftTileMsg && <em role="status">{giftTileMsg}</em>}
+        </label>
+
         {/* Toolbar: search, filters, sort, view */}
         <div className="catalog-toolbar">
           <div className="catalog-search">
@@ -5221,7 +5252,7 @@ function OrderDetailModal({
             </div>
             {(order.giftCardApplied || 0) > 0 && (
               <div style={{ display: "flex", justifyContent: "space-between", padding: "0.3rem 0", fontSize: "0.9rem", color: "var(--accent-strong)" }}>
-                <span>Paid with gift card</span>
+                <span>{(order.accountCreditApplied || 0) > 0 ? `Paid with ${giftLineLabel(order.giftCardApplied, order.accountCreditApplied).toLowerCase()}` : "Paid with gift card"}</span>
                 <span>−${(order.giftCardApplied || 0).toFixed(2)}</span>
               </div>
             )}
@@ -5275,7 +5306,7 @@ function OrderDetailModal({
               )}
             </div>
             <div style={{ fontSize: "0.78rem", color: "var(--ink-soft)", marginTop: "0.4rem" }}>
-              {order.paidAt ? `Paid ${formatDateTime(order.paidAt)}. ` : ""}
+              {order.paidAt ? `Paid ${formatDateTime(order.paidAt)}${order.paidByCard ? " by card (Stripe)" : ""}. ` : order.paidByCard ? `Paid by card (Stripe) ${formatDateTime(order.paidByCard.at)}. ` : ""}
               {order.shippedAt ? `Shipped ${formatDateTime(order.shippedAt)}.` : ""}
               {order.pickedUpAt ? `Picked up ${formatDateTime(order.pickedUpAt)}.` : ""}
               {order.pickupReadyAt ? ` Ready-for-pickup email ${order.pickupReadyFailed ? "FAILED" : "sent"} ${formatDateTime(order.pickupReadyAt)}${order.pickupReadyBy === "auto" ? " (automatically)" : ""}.` : ""}

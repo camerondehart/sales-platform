@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { brand } from "@/lib/brand";
+import { giftLineLabel } from "@/lib/giftCardRules";
+import CardPayButton from "@/app/components/CardPayButton";
 
 // Mirrors paymentMemo() in lib/invoiceEmail.ts.
 function payMemo(customerName: string, ref?: string): string {
@@ -24,7 +26,13 @@ type OrderSummary = {
   createdAt: number;
   giftCardOrder?: boolean;
   giftCardApplied?: number;
+  accountCreditApplied?: number;
+  /** Pay by card / Apple Pay offered (lib/cardPay.ts). */
+  card?: boolean;
+  paidByCard?: boolean;
 };
+
+const PAID = ["paid", "completed", "shipped", "picked-up"];
 
 export default function PayClient({ token }: { token: string }) {
   const [order, setOrder] = useState<OrderSummary | null>(null);
@@ -33,6 +41,34 @@ export default function PayClient({ token }: { token: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
+  // Back from Stripe (?card=done): the webhook may land a few seconds after.
+  const [cardBack, setCardBack] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("card") === "done") setCardBack(true);
+  }, []);
+
+  // Back from Stripe but not marked paid yet: look again every 2s for half a minute.
+  useEffect(() => {
+    if (!cardBack || done || !order) return;
+    let tries = 0;
+    const t = setInterval(async () => {
+      tries++;
+      try {
+        const res = await fetch(`/api/orders/mark-paid?token=${encodeURIComponent(token)}`, { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (PAID.includes(data.order.status) || data.order.paidByCard) {
+            setOrder(data.order);
+            setDone(true);
+            clearInterval(t);
+          }
+        }
+      } catch {}
+      if (tries >= 15) clearInterval(t);
+    }, 2000);
+    return () => clearInterval(t);
+  }, [cardBack, done, order, token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,7 +83,7 @@ export default function PayClient({ token }: { token: string }) {
             const data = await res.json();
             setOrder(data.order);
             const s = data.order.status;
-            if (s === "paid" || s === "completed" || s === "shipped" || s === "picked-up") {
+            if (PAID.includes(s) || data.order.paidByCard) {
               setDone(true);
             }
             setLoading(false);
@@ -116,7 +152,12 @@ export default function PayClient({ token }: { token: string }) {
             <div className="pay-check" aria-hidden="true">✓</div>
             <h1 className="pay-title">Thank you, {order?.userName.split(" ")[0]}!</h1>
             <p className="pay-muted">
-              {isCash ? (
+              {order?.paidByCard ? (
+                <>
+                  Order {order?.shortId} is paid by card. You&rsquo;re all set, there&rsquo;s nothing more to do.{" "}
+                  {order.giftCardOrder ? "The gift card is on its way to its recipient." : "We'll get your order moving and you'll hear from us soon."}
+                </>
+              ) : isCash ? (
                 <>
                   Order {order?.shortId} is marked as picked up. Thanks so much for
                   supporting {brand.name}. We appreciate you.
@@ -127,6 +168,15 @@ export default function PayClient({ token }: { token: string }) {
                   get your order moving. You'll hear from us soon.
                 </>
               )}
+            </p>
+          </>
+        ) : order && cardBack && order.status === "pending" ? (
+          <>
+            <div className="pay-check" aria-hidden="true">✓</div>
+            <h1 className="pay-title">Thanks, {order.userName.split(" ")[0]}!</h1>
+            <p className="pay-muted">
+              We&rsquo;re confirming your card payment for order {order.shortId}. This page updates by itself in a few
+              seconds. There&rsquo;s no need to pay again.
             </p>
           </>
         ) : order ? (
@@ -152,7 +202,7 @@ export default function PayClient({ token }: { token: string }) {
               )}
               {(order.giftCardApplied || 0) > 0 && (
                 <div className="pay-item" style={{ color: "var(--accent-strong)" }}>
-                  <span>Gift card</span>
+                  <span>{giftLineLabel(order.giftCardApplied, order.accountCreditApplied)}</span>
                   <span>−${(order.giftCardApplied || 0).toFixed(2)}</span>
                 </div>
               )}
@@ -204,6 +254,15 @@ export default function PayClient({ token }: { token: string }) {
               </>
             ) : (
               <>
+                {order.card && (
+                  <>
+                    <div className="pay-step card-pay-step">
+                      <div className="pay-step-head">Pay by card, Apple Pay or Google Pay</div>
+                      <CardPayButton token={token} total={order.total} />
+                    </div>
+                    <div className="pay-or"><span>or pay with Venmo or Zelle</span></div>
+                  </>
+                )}
                 <div className="pay-step">
                   <div className="pay-step-head">
                     <span className="pay-step-num venmo">1</span> Send your payment

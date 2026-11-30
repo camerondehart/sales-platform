@@ -29,7 +29,8 @@ unit() {
   echo "$label: $(echo "$res" | tail -1)"
   [ $rc = 0 ] || { echo "$msg"; exit 1; }
 }
-echo "Bundle pricing (unit): $(node "$REPO/tests/unit/bundle-pricing.cjs" | tail -1)"
+unit "Bundle pricing, best deal (unit)" bundle-pricing.cjs "Bundle pricing unit check failed"
+unit "One best discount, no stacking (unit)" no-stacking.cjs "No-stacking unit check failed"
 unit "Descriptions keep every word (unit)" description-split.cjs "Description split unit check failed"
 unit "Pacific date boxes (unit)" pacific-time.cjs "Pacific time unit check failed"
 unit "Store map styles (unit)" map-style.cjs "Store map style unit check failed"
@@ -41,6 +42,8 @@ unit "Passkey signatures readable (unit)" passkey-signature.cjs "Passkey signatu
 unit "Daily staff password (unit)" staff-phrase.cjs "Daily staff password unit check failed"
 unit "Seasonal entrance schedule (unit)" entrance-themes.cjs "Seasonal entrance unit check failed"
 unit "Staff sign-in lockout per device (unit)" rate-limit.cjs "Rate limit unit check failed"
+unit "Manager's take in plain English (unit)" manager-plain.cjs "Manager plain-English unit check failed"
+unit "Manager skips resolved requests (unit)" manager-handled.cjs "Manager resolved-requests unit check failed"
 unit "Cash pickup deals (unit)" cash-pricing.cjs "Cash pickup pricing unit check failed"
 unit "Percentage discounts cap at \$100 (unit)" percent-cap.cjs "Percent cap unit check failed"
 unit "Backorders & restock needs (unit)" stock-math.cjs "Stock maths unit check failed"
@@ -49,12 +52,17 @@ unit "Safe storage on Blob (unit)" versioned-blob.cjs "Safe storage unit check f
 unit "Order files never skipped (unit)" fetch-all.cjs "Order file loading unit check failed"
 unit "Events note for locals (unit)" local-events.cjs "Events note unit check failed"
 unit "Gift card bonus and balance (unit)" gift-cards.cjs "Gift card unit check failed"
+unit "Custom gift card designs (unit)" gift-design.cjs "Custom gift card design unit check failed"
+unit "Custom gift card content check (unit)" gift-content.cjs "Custom gift card content check failed"
 unit "Label log shipping numbers (unit)" label-log.cjs "Label log unit check failed"
 unit "Ambassador panel ranges and chart (unit)" ambassador-panel.cjs "Ambassador panel unit check failed"
 unit "Banner HTML can't run scripts (unit)" safe-html.cjs "Banner HTML unit check failed"
 unit "Sign-in map daily town totals (unit)" login-places.cjs "Sign-in map unit check failed"
+unit "Sales on the visit map (unit)" sale-places.cjs "Sales map unit check failed"
 unit "Night sky on the visitor's own clock (unit)" night-sky.cjs "Night sky unit check failed"
 unit "Scheduled sitewide sales (unit)" site-sales.cjs "Sitewide sales unit check failed"
+unit "Staff reply email greeting and sign-off once (unit)" handoff-reply.cjs "Staff reply email unit check failed"
+unit "Card and Apple Pay: who can pay, webhook signature (unit)" card-pay.cjs "Card payment unit check failed"
 if [ -d /tmp/next-cache-keep ]; then mkdir -p /tmp/final/.next && mv /tmp/next-cache-keep /tmp/final/.next/cache; echo "Building (cached; --clean for a fresh build)…"; else echo "Building…"; fi
 (cd /tmp/final && npx next build >/tmp/harness/build.log 2>&1) || { echo "Build failed — see /tmp/harness/build.log"; exit 1; }
 set +e

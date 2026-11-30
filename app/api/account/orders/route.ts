@@ -28,6 +28,7 @@ export async function GET() {
       paymentMethod: o.paymentMethod || "invoice",
       giftCardOrder: !!o.giftCardOrder,
       giftCardApplied: o.giftCardApplied || 0,
+      accountCreditApplied: o.accountCreditApplied || 0,
       // Token lets them reach their own pay page for pending orders
       paymentToken: o.status === "pending" ? o.paymentToken : null,
     })),

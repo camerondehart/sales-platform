@@ -5,7 +5,7 @@ import { msToPacificInput, pacificToMs } from "@/lib/periods";
 import { useAdminRefresh } from "./useAdminRefresh";
 import type { AdminRefreshKey } from "@/lib/assistant/shared";
 import { bundleOfferLabel } from "@/lib/bundles";
-import { effectivePrice, parsePrice, type Promo } from "@/lib/pricing";
+import { parsePrice, type Promo } from "@/lib/pricing";
 import { brand } from "@/lib/brand";
 
 // Marketing → Mix & match bundles. Pick products (with quantities) and a
@@ -33,7 +33,8 @@ const money = (n: number) => `$${n.toFixed(2)}`;
 // The start/end boxes are local time, whatever the computer's clock.
 const toLocal = (t?: number) => (t ? msToPacificInput(t) : "");
 const when = (t: number) => new Date(t).toLocaleDateString("en-US", { timeZone: brand.timezone, month: "short", day: "numeric" });
-const unitOf = (p?: Product) => (p ? parsePrice(effectivePrice(p)) : 0);
+// Bundles are priced from regular prices (no stacking on sale prices).
+const unitOf = (p?: Product) => (p ? parsePrice(p.price) : 0);
 
 export default function BundlesPanel({ products }: { products: Product[] }) {
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -108,7 +109,7 @@ export default function BundlesPanel({ products }: { products: Product[] }) {
       </h2>
       <p className="field-hint" style={{ marginTop: "-0.4rem" }}>
         {on
-          ? "Buy the whole set, save automatically — once per full set in the cart. Sale prices are respected; bundle items don't also get BOGO or the “buy N, save X%” rule, and a bundle can't be combined with a discount code. Points still work."
+          ? "Buy the whole set, save automatically — once per full set in the cart. Worked out on regular prices, and discounts never stack: the customer gets the bundle only when it beats the items' own sale prices, BOGO, the “buy N, save X%” rule or their code. Points only pay for items with no discount."
           : "Off. You can set bundles up now; they start pricing carts when you switch on Feature switches → Mix-and-match bundle discounts."}
       </p>
 
@@ -224,7 +225,7 @@ export default function BundlesPanel({ products }: { products: Product[] }) {
             <div className="bd-preview">
               One set: {money(setCost)} → <strong>{money(setPrice)}</strong>
               {setCost > setPrice ? ` (saves ${money(setCost - setPrice)})` : " — no saving"}
-              <span className="field-hint" style={{ margin: 0 }}> at today's prices, including any sale prices.</span>
+              <span className="field-hint" style={{ margin: 0 }}> at regular prices. Items already on sale get whichever is cheaper, never both.</span>
             </div>
           )}
           <div className="rem-line" style={{ marginTop: "0.8rem" }}>

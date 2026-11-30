@@ -17,7 +17,7 @@ export const metadata = {
  * the Concierge, consultations, emails), update this page and /privacy, and
  * bump LAST_UPDATED. Members are emailed about significant changes (§18).
  */
-const LAST_UPDATED = "November 18, 2026";
+const LAST_UPDATED = "November 30, 2026";
 const SUPPORT = brand.supportEmail;
 const AGE = brand.minimumAge || 18;
 const PAY = [brand.payments.venmoHandle ? "Venmo" : "", brand.payments.zelle ? "Zelle" : ""].filter(Boolean);
@@ -32,6 +32,8 @@ const Mail = () => <a href={`mailto:${SUPPORT}`}>{SUPPORT}</a>;
 export default async function TermsPage() {
   const stores = await isEnabled("store_locator").catch(() => false);
   const gifts = await isEnabled("gift_cards").catch(() => false);
+  // Pay by card / Apple Pay through Stripe (switch card_payments, lib/cardPay.ts).
+  const cards = await isEnabled("card_payments").catch(() => false);
   return (
     <div className="shell">
       <header className="masthead">
@@ -93,8 +95,16 @@ export default async function TermsPage() {
           <h3>5. Orders, pricing and payment</h3>
           <p>
             Prices are shown in US dollars and may change without notice. An order is an offer to buy. We may decline or cancel
-            an order, for example if an item is unavailable, a price was shown in error, or payment isn&rsquo;t received. We
-            don&rsquo;t process card payments on this site.
+            an order, for example if an item is unavailable, a price was shown in error, or payment isn&rsquo;t received.{" "}
+            {cards ? (
+              <>
+                Where it&rsquo;s offered on an order, you can pay by card, Apple Pay or Google Pay on the secure payment page of
+                our payment processor, Stripe. Your card details go to Stripe, never to us, Stripe&rsquo;s terms apply to that
+                payment, and the order is marked paid once Stripe confirms it.
+              </>
+            ) : (
+              <>We don&rsquo;t process card payments on this site.</>
+            )}
           </p>
           <p>
             Orders are paid by the methods shown at checkout or on your invoice, such as {PAY_TEXT}, or in cash when you
@@ -119,7 +129,11 @@ export default async function TermsPage() {
               the code like cash: anyone with it can add the card to their account. Bonus credit given with a gift card purchase is
               a promotion: it has no cash value and is covered by §7. If a gift card order is cancelled or refunded, the card (and
               any bonus credit) is cancelled. If part of it was already spent, what&apos;s left is cancelled too and the amount
-              already spent is taken off any refund.
+              already spent is taken off any refund. A member can redeem a gift card to their own account credit: the card&apos;s
+              balance moves into the account, the code stops working on its own, and the credit is spent at checkout the same way.
+              Account credit follows the same rules as the gift card it came from (no expiry, no cash value except where the law
+              requires it, and it can&rsquo;t be moved to another account or back to a card). If the gift card order behind it is
+              cancelled, the credit that came from that card is cancelled too.
             </p>
           )}
 
@@ -133,8 +147,10 @@ export default async function TermsPage() {
           <h3>7. Promotions, discount codes and loyalty points</h3>
           <p>
             Promotions, discount codes and loyalty points have no cash value, can&rsquo;t be exchanged for cash or transferred,
-            and may have their own conditions and end dates. Only one discount code applies per order unless we say otherwise,
-            and a code can&rsquo;t be combined with a bundle deal. We may change or end a promotion or the loyalty program at
+            and may have their own conditions and end dates. Discounts don&rsquo;t combine: each item gets one discount,
+            whichever saves you the most (a sale price, buy-one-get-one, a bundle, a basket deal or a discount code),
+            and only one discount code applies per order. Loyalty points count as a discount too, so they can only be
+            used on items that don&rsquo;t already have one. We may change or end a promotion or the loyalty program at
             any time, and we may remove points earned through misuse or on orders that are cancelled or returned.
           </p>
 

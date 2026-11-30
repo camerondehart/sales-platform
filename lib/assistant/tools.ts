@@ -1,6 +1,7 @@
 import { Resend } from "resend";
 import type { User } from "../users";
 import { getOrdersByUser, normalizeStatus, type Order, type OrderStatus } from "../orders";
+import { PICKUP_ADDRESS, PICKUP_NOTES, PICKUP_WHERE } from "../pickup";
 import { getInsights, money } from "../analytics";
 import { getDiscounts, normalizeCode } from "../discounts";
 import { requestPasswordReset } from "../passwordReset";
@@ -17,7 +18,7 @@ import { chatInsights } from "./chatInsights";
 import { recentTranscripts } from "./transcripts";
 import type { GatewayTool } from "./gateway";
 import type { AssistantConfig } from "./config";
-import { addEscalation, escalationStatus, recentEscalations } from "./usage";
+import { addEscalation, escalationStatus, recentEscalations, recentModelErrors } from "./usage";
 import { overLimit } from "./limits";
 import {
   cachedProducts,
@@ -317,6 +318,22 @@ const DEFS: ToolDef[] = [
           oldest_first: { type: "boolean", description: "Oldest first instead of newest first" },
           limit: { type: "number", description: "Entries to return (default 40, max 100)" },
           offset: { type: "number", description: "Skip this many matches (for paging)" },
+        },
+      },
+    },
+  },
+  {
+    audiences: ["admin"],
+    type: "function",
+    function: {
+      name: "model_errors",
+      description:
+        `Read AI model errors (read only): each failed Concierge, Studio assistant or gift card design call with when it happened (${brand.timezoneLabel}), which model, who was chatting, and the AI service's exact error message. Also lists chat replies that failed in the last 30 days of transcripts (covers errors from before messages were saved). Use for 'what were the errors on this model', 'why did the assistant fail'. Explain each error in plain English.`,
+      parameters: {
+        type: "object",
+        properties: {
+          model: str("Only errors whose model contains this text, e.g. 'inkling'"),
+          days: { type: "number", description: "How many days back (default 30, max 120)" },
         },
       },
     },
@@ -797,6 +814,25 @@ const STATUS_HELP: Record<string, string> = {
   cancelled: "cancelled",
 };
 
+/**
+ * What an order's status means to the customer. A Completed local-pickup order
+ * is packed and waiting in the pickup spot (someone asking
+ * about one almost always just needs to go and collect it), so the Concierge
+ * gives the pickup steps instead of passing it to the team.
+ */
+export function customerOrderMeaning(o: Pick<Order, "status" | "shippingMethod" | "pickupReadyAt">): Record<string, unknown> {
+  const st = normalizeStatus(o.status);
+  // Ready = Completed, or Paid with the "Ready for pickup" email already sent.
+  if (o.shippingMethod === "pickup" && (st === "completed" || (st === "paid" && o.pickupReadyAt))) {
+    return {
+      meaning: `${st === "completed" ? "completed" : "paid"} — packed and waiting for them at the pickup spot (Completed does NOT mean they already collected it)`,
+      pickup_steps: { address: PICKUP_ADDRESS, where: PICKUP_WHERE, notes: PICKUP_NOTES },
+      what_to_say: "If they haven't collected it yet, that's expected: tell them it's ready and waiting and give the pickup steps (also in their order email). Don't offer the team yet. Only offer escalate_to_team if they went and it wasn't there.",
+    };
+  }
+  return { meaning: STATUS_HELP[st] };
+}
+
 export async function sendMail(to: string, subject: string, html: string, replyTo?: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey || !to) return false;
@@ -1072,7 +1108,7 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         await logAccessDenied(ctx, "check_order_status", ref);
         return { found: false, note: "No order matches that reference and email. Suggest double-checking both, or escalating." };
       }
-      return { found: true, order: { ...orderSummary(order), meaning: STATUS_HELP[normalizeStatus(order.status)] } };
+      return { found: true, order: { ...orderSummary(order), ...customerOrderMeaning(order) } };
     }
     case "consultation_times": {
       if (!(await isEnabled("consultation_form").catch(() => false))) return { error: `Consultations can be arranged by emailing ${SUPPORT_EMAIL}.` };
@@ -1202,14 +1238,14 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         bundle_deals: bundles.length ? bundles : undefined,
         cart_deal: settings.bundleRuleEnabled ? `Buy ${settings.bundleRuleMinItems} or more items and get ${settings.bundleRulePercent}% off the basket (applied automatically).` : undefined,
         announcement,
-        tip: "Sale prices, BOGO, bundle and cart deals apply automatically in the basket. Never invent a discount code — only mention one if it appears in the announcement.",
+        tip: "Sale prices, BOGO, bundle and cart deals apply automatically in the basket. Discounts never combine: each item gets its single best discount (sale, BOGO, bundle, cart deal or a code), whichever saves the most, and a code only helps where it beats the deal already on an item. Loyalty points count as a discount too: they only pay for items with no other discount. Gift card balance is payment and always works. Never invent a discount code — only mention one if it appears in the announcement.",
       };
     }
     case "get_my_orders": {
       if (!ctx.user) return { error: "Not signed in." };
       const orders = (await getOrdersByUser(ctx.user.id)).slice(0, 10);
       if (orders.length === 0) return { orders: [], note: "No orders yet." };
-      return { orders: orders.map((o) => ({ ...orderSummary(o), meaning: STATUS_HELP[normalizeStatus(o.status)] })) };
+      return { orders: orders.map((o) => ({ ...orderSummary(o), ...customerOrderMeaning(o) })) };
     }
 
     // ------------------------------------------------ staff: read
@@ -1282,6 +1318,28 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         customer: s(args.customer, 120) || undefined,
         prevFrom,
       }, TZ);
+    }
+    case "model_errors": {
+      const want = s(args.model, 80).toLowerCase();
+      const days = Math.min(Math.max(Math.floor(Number(args.days) || 30), 1), 120);
+      const since = Date.now() - days * 86_400_000;
+      const fmt = (t: number) => new Date(t).toLocaleString("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" });
+      const saved = (await recentModelErrors()).filter((e) => e.at >= since && (!want || e.model.toLowerCase().includes(want)));
+      const failedTurns: Array<{ when: string; model: string; chat: string; who: string; reply_shown: string; at: number }> = [];
+      for (const t of await recentTranscripts({ limit: 1000 })) {
+        for (const m of t.messages) {
+          if (m.role !== "assistant" || !m.model || !m.model.endsWith("(failed)") || m.at < since) continue;
+          if (want && !m.model.toLowerCase().includes(want)) continue;
+          failedTurns.push({ when: fmt(m.at), at: m.at, model: m.model.replace(/ \(failed\)$/, ""), chat: t.audience, who: t.who, reply_shown: m.content.slice(0, 300) });
+        }
+      }
+      failedTurns.sort((a, b) => b.at - a.at);
+      return {
+        days,
+        saved_errors: saved.slice(0, 50).map((e) => ({ when: fmt(e.at), model: e.model, chat: e.audience, error: e.detail })),
+        failed_chat_replies: failedTurns.slice(0, 50).map(({ at: _at, ...r }) => r),
+        note: saved.length ? undefined : "Exact error messages are saved from Nov 29, 2026 on. Older errors only show the reply the person saw (failed_chat_replies); the full message is in Vercel's runtime logs, searched for '[assistant] chat failed'.",
+      };
     }
     case "read_activity_log": {
       const ymd = /^\d{4}-\d{2}-\d{2}$/;

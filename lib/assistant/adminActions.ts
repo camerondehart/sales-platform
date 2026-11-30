@@ -214,7 +214,7 @@ export const ADMIN_EXTRA_DEFS: Def[] = [
     category: str("For applies_to=category: the category name"),
   }, ["name", "percent", "starts", "last_minute"])),
   admin("propose_end_site_sale", "Prepare ending a running sitewide sale now (prices go straight back), or cancelling one that hasn't started.", obj({ sale_id: str("Id from list_site_sales") }, ["sale_id"])),
-  admin("propose_handoff_reply", "Prepare replying to a customer request that was handed to the team (emails them), and/or marking it resolved or reopening it.", obj({ request_id: str("Id from list_handed_to_team"), reply: str("Reply to email the customer (optional)"), resolve: bool("Mark resolved (default true when replying)"), reopen: bool("Reopen instead") }, ["request_id"])),
+  admin("propose_handoff_reply", "Prepare replying to a customer request that was handed to the team (emails them), and/or marking it resolved or reopening it.", obj({ request_id: str("Id from list_handed_to_team"), reply: str("Reply to email the customer (optional). Body only: no greeting or sign-off, they are added for you."), resolve: bool("Mark resolved (default true when replying)"), reopen: bool("Reopen instead") }, ["request_id"])),
 ];
 
 export const ADMIN_EXTRA_NAMES = new Set(ADMIN_EXTRA_DEFS.map((d) => d.function.name));
@@ -1182,7 +1182,8 @@ export async function runAdminExtra(name: string, args: Record<string, unknown>,
       const body = { ...(current ? { id: current.id } : {}), name: s(args.name, 80) || current?.name || "", items, type, value, startsAt, endsAt, active: typeof args.active === "boolean" ? args.active : current ? current.active : true };
       if (!body.name) return { error: "Give the bundle a name." };
       if (items.reduce((n, i) => n + i.qty, 0) < 2) return { error: "A bundle needs at least 2 items." };
-      const unit = new Map(products.map((p) => [p.id, parsePrice(effectivePrice(p))]));
+      // Bundles are priced from regular prices (no stacking on sale prices).
+      const unit = new Map(products.map((p) => [p.id, parsePrice(p.price)]));
       const prev = setSavings({ type, value: Number(value) || 0, items } as never, (id) => unit.get(id) ?? 0);
       const pname = new Map(products.map((p) => [p.id, p.name]));
       const flagOn = (await getFlags()).bundles_specific_products;

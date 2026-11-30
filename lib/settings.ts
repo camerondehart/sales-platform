@@ -22,6 +22,8 @@ export type SiteSettings = {
   giftBonusStep?: number;
   /** Most bonus one gift card can earn (default $20). */
   giftBonusMax?: number;
+  /** Products tab checkbox: a gift card box in the members' shop grid. Off unless ticked. */
+  giftCardTile?: boolean;
   updatedAt: number;
 };
 

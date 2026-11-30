@@ -72,6 +72,8 @@ export type Order = {
   loyaltyPointsTakenBack?: number;
   paymentToken: string; // random token for the public mark-paid link
   paidAt?: number;
+  /** Paid by card, Apple Pay or Google Pay through Stripe (lib/cardPay.ts), set by the Stripe webhook. */
+  paidByCard?: { at: number; sessionId: string; paymentIntent?: string; amount: number };
   shippedAt?: number;
   pickedUpAt?: number;
   /** "Ready for pickup" email sent (lib/pickupReady.ts): when, and by staff or automatically. */
@@ -103,6 +105,8 @@ export type Order = {
   giftCardOrder?: boolean;
   /** Paid with gift card balance (lib/giftCards.ts). Counts like a payment, not a discount: already taken off `total`. */
   giftCardApplied?: number;
+  /** The part of giftCardApplied that came from the member's account credit. */
+  accountCreditApplied?: number;
   /** The key the spent gift card balance is held under (put back if the order is cancelled). */
   giftHold?: string;
   /** Never saved: a Venmo payment staff marked "Handled off-site", shaped like an order for the revenue figures only (lib/venmoInbox.ts offsiteSales). */

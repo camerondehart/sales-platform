@@ -1,7 +1,7 @@
 // Gift card rules shared by the shop page, checkout and the server
 //. No Node imports, so client components can use it.
 
-export type GiftOccasion = "birthday" | "holidays" | "just-because" | "thank-you";
+export type GiftOccasion = "birthday" | "holidays" | "just-because" | "thank-you" | "custom";
 
 export const GIFT_OCCASIONS: Array<{ key: GiftOccasion; label: string; line: string }> = [
   { key: "birthday", label: "Birthday", line: "Happy birthday" },
@@ -10,7 +10,11 @@ export const GIFT_OCCASIONS: Array<{ key: GiftOccasion; label: string; line: str
   { key: "thank-you", label: "Thank you", line: "With thanks" },
 ];
 
+/** "Other": the buyer describes it and the Concierge designs it (lib/giftDesign.ts). Not in GIFT_OCCASIONS so the four house cards stay as they are. */
+export const CUSTOM_OCCASION = { key: "custom" as const, label: "Other", line: "A gift for you" };
+
 export function occasionOf(key: unknown): GiftOccasion {
+  if (key === "custom") return "custom";
   return GIFT_OCCASIONS.some((o) => o.key === key) ? (key as GiftOccasion) : "just-because";
 }
 
@@ -53,4 +57,14 @@ export function giftApplies(balance: number, orderTotal: number): number {
   return Math.round(v * 100) / 100;
 }
 
-export const occasionLabel = (k: string) => GIFT_OCCASIONS.find((o) => o.key === occasionOf(k))?.label || "Gift";
+export const occasionLabel = (k: string) => (occasionOf(k) === "custom" ? "Custom" : GIFT_OCCASIONS.find((o) => o.key === occasionOf(k))?.label || "Gift");
+
+/**
+ * How the balance line on an order reads: "Gift card",
+ * "Account credit" when it all came from account credit, or both.
+ */
+export function giftLineLabel(applied?: number, fromCredit?: number): string {
+  const a = Math.max(0, applied || 0), c = Math.max(0, fromCredit || 0);
+  if (!(c > 0)) return "Gift card";
+  return c + 0.001 >= a ? "Account credit" : "Gift card & credit";
+}

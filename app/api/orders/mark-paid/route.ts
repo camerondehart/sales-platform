@@ -4,6 +4,7 @@ import { Resend } from "resend";
 import { getOrderByToken, updateOrder, isCompleted } from "@/lib/orders";
 import { syncOrderPoints } from "@/lib/loyalty";
 import { escapeHtml } from "@/lib/invoiceEmail";
+import { cardOffered } from "@/lib/cardPay";
 
 export async function GET(req: Request) {
   const limited = tooMany(req, "pay-view", { max: 60, minutes: 10 });
@@ -29,6 +30,10 @@ export async function GET(req: Request) {
       createdAt: order.createdAt,
       ...(order.giftCardOrder ? { giftCardOrder: true } : {}),
       ...(order.giftCardApplied ? { giftCardApplied: order.giftCardApplied } : {}),
+      ...(order.accountCreditApplied ? { accountCreditApplied: order.accountCreditApplied } : {}),
+      // Pay by card / Apple Pay (lib/cardPay.ts): offered, or already paid that way.
+      ...((await cardOffered(order)) ? { card: true } : {}),
+      ...(order.paidByCard ? { paidByCard: true } : {}),
     },
   });
 }

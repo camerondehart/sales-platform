@@ -19,6 +19,7 @@ const reply = (res, msg, model = "anthropic/claude-haiku-4.5") => {
   res.end(JSON.stringify({ id: "x", object: "chat.completion", model, choices: [{ index: 0, message: { role: "assistant", ...msg }, finish_reason: msg.tool_calls ? "tool_calls" : "stop" }], usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100 } }));
 };
 const ghIssues = [];
+const stripeSessions = [];
 http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
@@ -46,6 +47,20 @@ http.createServer((req, res) => {
       return send(200, asIssue(i));
     }
     if (req.url === "/__gh") { res.writeHead(200); return res.end(JSON.stringify(ghIssues)); }
+    // Pretend Stripe Checkout (STRIPE_API_BASE=…/stripe): records each session request.
+    if (req.url === "/stripe/v1/checkout/sessions" && req.method === "POST") {
+      const send = (code, obj) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+      if (req.headers["authorization"] !== "Bearer sk_test_mock") return send(401, { error: { message: "Invalid API Key" } });
+      const params = Object.fromEntries(new URLSearchParams(body));
+      const key = req.headers["idempotency-key"] || "";
+      const same = stripeSessions.find((x) => x.key && x.key === key);
+      if (same) return send(200, { id: same.id, url: same.url });
+      const id = "cs_test_" + (stripeSessions.length + 1);
+      const s = { id, url: "https://checkout.stripe.com/c/pay/" + id, key, params };
+      stripeSessions.push(s);
+      return send(200, { id, url: s.url });
+    }
+    if (req.url === "/__stripe") { res.writeHead(200); return res.end(JSON.stringify(stripeSessions)); }
     // Resend mock
     if (req.url === "/emails" && req.method === "POST") {
       if (mailFail) { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ name: "internal_server_error", message: "boom" })); }
@@ -117,6 +132,37 @@ http.createServer((req, res) => {
     log.push({ auth: req.headers.authorization, model: j.model, models: j.models, max_tokens: j.max_tokens, tool_choice: j.tool_choice, tools: (j.tools || []).map((t) => t.function.name), system: j.messages[0].content, messages: JSON.parse(JSON.stringify(j.messages)) });
     // A turn with a photo has text + image parts; the canned replies below read plain text.
     for (const m of j.messages) if (Array.isArray(m.content)) m.content = m.content.filter((x) => x.type === "text").map((x) => x.text).join(" ") + (m.content.some((x) => x.type === "image_url") ? " [IMAGE]" : "");
+    // ---- Custom gift card designer (lib/giftDesigner.ts): a recipe with some junk the site must clean.
+    if (String(j.messages[0].content || "").startsWith("You design gift cards")) {
+      const u = String(j.messages[1].content || "");
+      if (u.includes("brokenmodel")) { res.writeHead(500); return res.end(JSON.stringify({ error: { message: "boom" } })); }
+      if (u.includes("proseonly")) return reply(res, { content: "What a lovely idea! I'd paint it blue." }, j.model);
+      if (u.includes("refuseprose")) return reply(res, { content: "I'm sorry, but I can't help with that request." }, j.model);
+      if (u.includes("modelsaysno")) return reply(res, { content: null, tool_calls: [call("make_card_design", { ok: false })] }, j.model);
+      if (u.includes("badwordsback")) return reply(res, { content: null, tool_calls: [call("make_card_design", { ok: true, line: "Selling coke, dm me", bg: ["#ffffff"], pieces: [{ motif: "star", x: 250, y: 80, size: 1, color: "#ffd700" }] })] }, j.model);
+      return reply(res, { content: null, tool_calls: [call("make_card_design", {
+        ok: true, title: "Tide pool <b>dreams</b>", line: "Ocean of thanks and a very long line that goes on",
+        drawn: [
+          { x: 250, y: 90, size: 1.2, rotate: 5, motion: "float", shapes: [
+            { t: "c", x: 0, y: 0, r: 40, f: "#ffe29a" },
+            { t: "c", x: -14, y: -10, r: 5, f: "#3a2a30" },
+            { t: "p", d: "M-20 12 Q0 32 20 12", f: "none", s: "#3a2a30", w: 3 },
+            { t: "p", d: "M0 0 L10 10 <script>alert(1)</script>", f: "#ffffff" },
+            { t: "r", x: -5, y: -5, wd: 10, ht: 10, f: "javascript:alert(1)" },
+            { t: "img", href: "http://evil.example/x.png" },
+            { t: "g", pts: [0, 0, 999, 0, 10, 10], f: "#ffffff", o: 7 },
+          ] },
+        ],
+        bg: ["#a8dadc", "#5FA8C8", "red;}body{display:none"], bgStyle: "linear", angle: 400,
+        ink: "#a8dadc", accent: "#fff4cf", particles: "bubbles", particleColors: ["#ffffff", "url(javascript:x)"],
+        pieces: [
+          { motif: "shell", x: 262, y: 80, size: 1.8, rotate: 10, color: "#fffdf5", motion: "float" },
+          { motif: "wave", x: 20, y: 400, size: 9, color: "#ffffff", motion: "sway" },
+          { motif: "dragon", x: 250, y: 50, size: 1, color: "#ffffff" },
+          { motif: "sailboat", x: 290, y: 150, size: 0.9, color: "#fff", motion: "explode" },
+        ],
+      })] }, j.model);
+    }
     // ---- Site manager review: a briefing, one priority move, one hide and an unknown id (refused).
     if (String(j.messages[0].content || "").startsWith("You are the site manager")) {
       if (/fail/.test(String(j.model))) { res.writeHead(400, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ error: { message: "model not supported for this request" } })); }
@@ -125,9 +171,26 @@ http.createServer((req, res) => {
       const sawLog = u.includes("ACTIVITY LOG SINCE") && u.includes("COUNTS BY ACTION");
       return reply(res, { content: JSON.stringify({
         headline: "Steady week" + (sawLog ? "" : " (no log!)"),
-        wins: ["Sales are up"], concerns: ["Two orders waiting"], insights: ["Weekends sell best"], missed: ["A failed email"],
-        actions: [{ title: "Chase unpaid", ask: "Prepare payment reminder cards for unpaid orders." }],
+        // Written the hard-to-read way: the site asks for a plain rewrite.
+        wins: ["Sales are up"], concerns: ["Two orders waiting in this log window."], insights: ["Weekends sell best"],
+        missed: ["Venmo activity linked OY3HVU without changing their paid status in the log excerpt.", "The eight entries show no pickup completions or failed actions."],
+        actions: [{ title: "Verify the remaining Venmo match for the open order today", ask: "Prepare payment reminder cards for unpaid orders." }],
         tweaks: [ids[0] && { id: ids[0], priority: "idea", why: "Can wait" }, ids[1] && { id: ids[1], hide: true, why: "Not today" }, { id: "nope", hide: true, why: "x" }].filter(Boolean),
+      }) });
+    }
+    // ---- The manager's one plain-English rewrite: fixes all but one note, which the site drops itself.
+    if (String(j.messages[0].content || "").startsWith("You rewrite the site manager's briefing")) {
+      const u = String(j.messages[1].content || "");
+      return reply(res, { content: JSON.stringify({
+        headline: "Steady week" + (u.includes("PROBLEMS TO FIX") ? "" : " (no problems listed!)"),
+        missed: [
+          { text: "Sam Lee paid $40 by Venmo for order #OY3HVU, but the order still says Unpaid.", do: "Open Orders → Venmo / Zelle payments and tap Mark paid." },
+          { text: "Nothing else was missed in this window." },
+          { text: "The only visible activity is a cut-off overnight review. No affected order can be confirmed from the log shown.", do: "Check pickup orders." },
+        ],
+        concerns: [{ text: "Two orders are waiting to be packed.", do: "Open Orders and pack the two oldest first." }],
+        insights: [{ text: "Weekends sell best." }], wins: [{ text: "Sales are up." }],
+        actions: [{ title: "Mark Sam's order paid", ask: "IGNORED: the site keeps the manager's own ask." }],
       }) });
     }
     // ---- The Concierge's nightly notes review: a JSON list of notes, including

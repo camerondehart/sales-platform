@@ -268,3 +268,37 @@ export async function recentEscalations(): Promise<Escalation[]> {
     return [];
   }
 }
+
+// ------------------------------------------------------------ model errors
+
+/** One failed model call: when, which model, who was chatting, and what the AI service said. */
+export type ModelError = { id: string; at: number; audience: Audience; model: string; detail: string };
+
+const KEEP_ERRORS = 200;
+
+const errorStore = new VersionedStore<ModelError>({
+  name: "assistant-errors",
+  legacyKey: "assistant-errors.json",
+  localFile: path.join(process.cwd(), "data", "assistant-errors.json"),
+  keep: 6,
+  reconcileLegacy: false, // brand-new store: nothing to reconcile, save a list() per read
+});
+
+/** Save a model failure's message so staff (and the Studio assistant) can read it. Never throws. */
+export async function recordModelError(e: Omit<ModelError, "id" | "at">): Promise<void> {
+  const rec: ModelError = { ...e, detail: String(e.detail || "").slice(0, 600), id: `err_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, at: Date.now() };
+  try {
+    await errorStore.mutate((rows) => ({ data: [rec, ...rows].slice(0, KEEP_ERRORS), result: undefined }), { allowShrink: true });
+  } catch (err) {
+    console.error("[assistant] could not save model error", err);
+  }
+}
+
+/** Saved model failures, newest first. */
+export async function recentModelErrors(): Promise<ModelError[]> {
+  try {
+    return (await errorStore.read()).data.slice().sort((a, b) => b.at - a.at);
+  } catch {
+    return [];
+  }
+}

@@ -61,37 +61,46 @@ s,r=req("/api/bundles", cookie=MEMBER); s2,r2=req("/api/bundles", cookie=None)
 check("storefront: members and the public shop see the bundle", len(r["bundles"])==1 and len(r2["bundles"])==1, (r,r2))
 n=len(mail())
 s,r,o=buy([1,1,1,1])
-check("the example: 4 capsules, 20% off → $95 set costs $76", s==200 and o["subtotal"]==95 and o["bundleSavings"]==19 and o["discount"]==19 and o["total"]==76, (s,r,o))
-check("order records which bundle applied", o and o["bundles"]==[{"id":B4,"name":"Immunity Foundations","sets":1,"savings":19}], o and o.get("bundles"))
+# No stacking: the bundle comes off REGULAR prices ($100 → $80), never on top of Thrive's sale.
+check("the example: 4 capsules, 20% off the regular $100 → $80 (not on top of Thrive's sale)", s==200 and o["subtotal"]==95 and o["bundleSavings"]==15 and o["discount"]==15 and o["total"]==80, (s,r,o))
+check("order records which bundle applied", o and o["bundles"]==[{"id":B4,"name":"Immunity Foundations","sets":1,"savings":15}], o and o.get("bundles"))
 inv=[m for m in mail()[n:] if "Your invoice" in m.get("subject","")]
-check("invoice shows the bundle line", inv and "Immunity Foundations bundle: <strong>−$19.00" in inv[0]["html"], inv and inv[0]["html"][inv[0]["html"].find("Subtotal"):][:500])
-check("sale price respected (Thrive at its $20 sale price inside the set)", o and o["items"][2]["price"]=="$20")
+check("invoice shows the bundle line", inv and "Immunity Foundations bundle: <strong>−$15.00" in inv[0]["html"], inv and inv[0]["html"][inv[0]["html"].find("Subtotal"):][:500])
+check("Thrive still shows its $20 sale price (the bundle line says what's saved beyond it)", o and o["items"][2]["price"]=="$20")
 s,r,o=buy([1,1,1,0])
 check("remove one product → no bundle, normal price", s==200 and o["total"]==75 and "bundles" not in o and not o.get("discount"), o)
 s,r,o=buy([2,2,2,2])
-check("two full sets → applied twice; BOGO doesn't stack on bundle items", s==200 and o["bundleSavings"]==38 and o["discount"]==38 and o["total"]==152 and o["bundles"][0]["sets"]==2, o)
+check("two full sets → applied twice; BOGO doesn't stack on bundle items", s==200 and o["bundleSavings"]==30 and o["discount"]==30 and o["total"]==160 and o["bundles"][0]["sets"]==2, o)
 s,r,o=buy([1,1,1,2])
-check("a partial second set gets nothing extra", o["bundleSavings"]==19 and o["discount"]==19 and o["total"]==96, o)
+check("a partial second set gets nothing extra", o["bundleSavings"]==15 and o["discount"]==15 and o["total"]==100, o)
 s,r,o=buy([1,1,1,3])
-check("leftover items keep their own promo (BOGO on the 2 extra Harmony)", o["discount"]==29 and o["total"]==106, o)
+check("leftover items keep their own promo (BOGO on the 2 extra Harmony)", o["discount"]==25 and o["total"]==110, o)
 
 # --- cart-wide rule interplay
 req("/api/admin/settings", {"partial":True,"bundleRuleEnabled":True,"bundleRuleMinItems":3,"bundleRulePercent":10})
 s,r,o=buy([1,1,1,1])
-check("bundle beats the 'buy 3, save 10%' rule for its items", o["discount"]==19 and o["total"]==76, o)
+check("bundle beats the 'buy 3, save 10%' rule for its items (never both)", o["discount"]==15 and o["total"]==80 and not o.get("ruleSavings"), o)
 s,r,o=buy([1,1,1,1], extra=[{"productId":"p_pub","quantity":3}])
-check("the rule still applies to the other items (3 × $24.99 → 10%)", o["bundleSavings"]==19 and abs(o["discount"]-26.5)<0.001 and abs(o["total"]-143.47)<0.001, o)
+# p_pub is on sale ($29.99 → $24.99): 10% of its regular price ($3) loses to the $5 sale, so no rule on top.
+check("no stacking: the rule doesn't come off sale items (3 × $24.99 keep their better sale)", o["bundleSavings"]==15 and abs(o["discount"]-15)<0.001 and abs(o["total"]-154.97)<0.001, o)
 s,r,o=buy([0,0,0,0], extra=[{"productId":"p_pub","quantity":3}])
-check("no bundle in cart → rule exactly as before", abs(o["discount"]-7.5)<0.001 and abs(o["total"]-67.47)<0.001, o)
+check("no stacking: sale items alone → sale price, no rule", not o.get("discount") and abs(o["total"]-74.97)<0.001, o)
+s,r,o=buy([3,0,0,0])
+check("the rule on full-price items: 3 × $30 → 10% off ($81)", abs(o["discount"]-9)<0.001 and abs(o["total"]-81)<0.001, o)
 req("/api/admin/settings", {"partial":True,"bundleRuleEnabled":False})
 
 # --- codes and points
 s,r=req("/api/admin/discounts", {"code":"FALL10","type":"percentage","value":10})
 check("setup: a discount code", s==200, (s,r))
 s,r,o=buy([1,1,1,1], code="FALL10")
-check("bundle OR code: a code is refused while a bundle applies", s==400 and "bundle" in r.get("error","").lower(), (s,r))
+check("no stacking: a 10% code that loses to the bundle isn't used (order still goes through)", s==200 and not o.get("discountCode") and o["total"]==80 and o.get("bundles"), (s,r,o))
+d=[x for x in json.load(open(D+"discounts.json")) if x["code"]=="FALL10"][0]
+check("no stacking: a code that wasn't used isn't counted as used", d["uses"]==0, d)
 s,r,o=buy([1,1,1,0], code="FALL10")
-check("without a bundle the code works as before", s==200 and o["discountCode"]=="FALL10" and o["total"]==67.5, (s,r,o))
+check("no stacking: the code takes 10% off the full-price items only; Thrive keeps its better sale ($69.50)", s==200 and o["discountCode"]=="FALL10" and o["discountAmount"]==5.5 and o["total"]==69.5, (s,r,o))
+s,r=req("/api/admin/discounts", {"code":"BIG30","type":"percentage","value":30})
+s,r,o=buy([1,1,1,1], code="BIG30")
+check("no stacking: a 30% code beats the 20% bundle → 30% off regular ($70), no bundle", s==200 and o["discountCode"]=="BIG30" and o["total"]==70 and "bundles" not in o, (s,r,o))
 s,r,o=buy([40,0,0,0], code="FALL10")
 check("a percentage code takes at most $100 off (10% of $1,200 → $100)", s==200 and o["subtotal"]==1200 and o["discount"]==100 and o["total"]==1100, (s,r,o))
 # A member's own limit (Edit member → Discount limit); blank = $100.
@@ -121,18 +130,20 @@ aud=[json.loads(l) for l in open(D+"audit.jsonl")]
 check("own limit: changes are in the Activity log", any(a["action"]=="member.profile_update" and (a.get("after") or {}).get("discountLimit")=="$250" for a in aud), [a.get("after") for a in aud[-4:]])
 req("/api/admin/settings", {"partial":True,"loyaltyEnabled":True,"pointsPerDollarRedeemed":100,"minPointsToRedeem":100})
 s,r,o=buy([1,1,1,1], points=100)
-check("loyalty points still work with a bundle", s==200 and o["loyaltyPointsRedeemed"]==100 and o["total"]==75, (s,r,o))
+check("points are a discount too: refused when every item already has one", s==400 and "already discounted" in r.get("error",""), (s,r))
+s,r,o=buy([1,0,1,0], points=100)
+check("points pay for the full-price item ($30 Sacred) and not the sale one", s==200 and o["loyaltyPointsRedeemed"]==100 and o["total"]==49, (s,r,o))
 req("/api/admin/settings", {"partial":True,"loyaltyEnabled":False})
 
 # --- best bundle wins
 s,r=req("/api/admin/bundles", {"name":"Immunity Duo","type":"price","value":40,"items":[{"productId":"c_sac","qty":1},{"productId":"c_rev","qty":1}]})
 DUO=r["bundle"]["id"]
 s,r,o=buy([1,1,1,1])
-check("overlap: the bigger saving wins (4-pack $19 beats duo $15)", [b["id"] for b in o["bundles"]]==[B4] and o["total"]==76, o["bundles"])
+check("overlap: the best saving wins (here a tie at $80, the older bundle is kept)", [b["id"] for b in o["bundles"]]==[B4] and o["total"]==80, o["bundles"])
 s,r,o=buy([1,1,1,0])
 check("set-price bundle: Sacred + Revive for $40 (saves $15)", o["bundles"]==[{"id":DUO,"name":"Immunity Duo","sets":1,"savings":15}] and o["total"]==60, o)
 s,r,o=buy([2,2,1,1])
-check("best first, then the next best on what's left", sorted((b["id"],b["sets"]) for b in o["bundles"])==sorted([(B4,1),(DUO,1)]) and o["bundleSavings"]==34 and o["total"]==(150-34), o)
+check("best first, then the next best on what's left", sorted((b["id"],b["sets"]) for b in o["bundles"])==sorted([(B4,1),(DUO,1)]) and o["bundleSavings"]==30 and o["total"]==120, o)
 req("/api/admin/bundles", {"id":DUO,"active":False}, method="PATCH")
 s,r,o=buy([1,1,1,0])
 check("paused bundle doesn't apply", "bundles" not in o and o["total"]==75, o)
@@ -157,12 +168,12 @@ check("bundles with member-only products are hidden from the public shop", any(b
 # --- public shop
 s,r=req("/api/retail/checkout", {"items":[{"productId":p,"quantity":1} for p in FOUR],"name":"Pat Buyer","email":"pat2@example.com","address":{"addressLine1":"1 Main","city":"Portland","state":"AZ","postalCode":"86001"}}, cookie=None)
 o=order(r["orderId"]) if s==200 else None
-check("public shop: bundle applies too ($76 + $10 shipping)", o and o["bundleSavings"]==19 and o["total"]==86, (s,r,o))
+check("public shop: bundle applies too ($80 + $10 shipping)", o and o["bundleSavings"]==15 and o["total"]==90, (s,r,o))
 
 # --- reporting + audit
 s,r=req("/api/admin/bundles")
 b4=[b for b in r["bundles"] if b["id"]==B4][0]
-check("reporting: orders, savings and sales per bundle", b4["stats"]["orders"]>=8 and b4["stats"]["savings"]>=19*8 and b4["preview"]=={"cost":95,"savings":19}, b4["stats"])
+check("reporting: orders, savings and sales per bundle", b4["stats"]["orders"]>=8 and b4["stats"]["savings"]>=15*8 and b4["preview"]=={"cost":100,"savings":20}, b4["stats"])
 aud=[json.loads(l) for l in open(D+"audit.jsonl")]
 check("activity log: bundle changes recorded", {"bundle.create","bundle.update","bundle.delete"} <= {a["action"] for a in aud})
 s,r=req(f"/api/admin/bundles?id={MP}", method="DELETE")

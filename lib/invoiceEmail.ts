@@ -6,6 +6,7 @@ import type { Order } from "./orders";
 import { parsePrice } from "./orders";
 import { pickupInstructionsHtml } from "./pickup";
 import { brand } from "@/lib/brand";
+import { giftLineLabel } from "./giftCardRules";
 
 // Payment handles come from brand.config.ts; the memo customers are asked to include.
 export const VENMO_HANDLE = brand.payments.venmoHandle;
@@ -121,7 +122,7 @@ export function buildInvoiceEmail(order: Order, payLink: string, note?: string |
           ${order.bundles?.length ? order.bundles.map((b) => `<div style="margin: 0.4rem 0; color: #6fa336;">${escapeHtml(b.name)} bundle${b.sets > 1 ? ` ×${b.sets}` : ""}: <strong>−$${b.savings.toFixed(2)}</strong></div>`).join("") : ""}
           ${order.discount && order.discount - (order.bundleSavings || 0) > 0.004 ? `<div style="margin: 0.4rem 0; color: #6fa336;">${order.bundleSavings ? "Other savings" : "Promo savings"}: <strong>−$${(order.discount - (order.bundleSavings || 0)).toFixed(2)}</strong></div>` : ""}
           <div style="margin: 0.4rem 0;">${shippingLabel}: <strong>${order.shippingCost === 0 ? "Free" : `$${order.shippingCost.toFixed(2)}`}</strong></div>
-          ${order.giftCardApplied ? `<div style="margin: 0.4rem 0; color: #6fa336;">Gift card: <strong>−$${order.giftCardApplied.toFixed(2)}</strong></div>` : ""}
+          ${order.giftCardApplied ? `<div style="margin: 0.4rem 0; color: #6fa336;">${giftLineLabel(order.giftCardApplied, order.accountCreditApplied)}: <strong>−$${order.giftCardApplied.toFixed(2)}</strong></div>` : ""}
           <div style="margin: 0.9rem 0 0; font-size: 1.2rem; border-top: 1px solid #abaeb2; padding-top: 0.9rem;">Total: <strong>$${order.total.toFixed(2)}</strong></div>
         </div>
         ${order.giftCardOrder ? `<p style="margin-top: 1.25rem; line-height: 1.6; font-size: 0.92rem;">Your gift card is sent to its recipient as soon as we've confirmed your payment.</p>` : addressBlock(order)}

@@ -2,7 +2,8 @@
 # the card is delivered only when payment is CONFIRMED by staff (not by the
 # customer's "I've paid"); the buyer's bonus ($5 per $50); the recipient's
 # account and email; claim by code; balance comes off checkout automatically;
-# cancelling returns balance / voids cards (partly spent ones are frozen); the switch hides it all.
+# cancelling returns balance / voids cards (partly spent ones are frozen); Redeem to my account
+# moves a card into account credit (switch account_credit); the switch hides it all.
 import json, urllib.request, os, re
 BASE="http://127.0.0.1:3470"; GW="http://127.0.0.1:4555"; D="/tmp/final/data/"
 T=json.load(open("/tmp/harness/tokens.json")); T2=json.load(open("/tmp/harness/tokens18.json"))
@@ -34,6 +35,15 @@ s,html=req("/gift-cards", cookie=MIA, raw=True)
 check("gift cards page renders for a member, with the bonus line", s==200 and "Give a little Northwind" in html and "for yourself with every" in html, s)
 s,html=req("/gallery", cookie=MIA, raw=True)
 check("members' shop links to Gift cards", 'href="/gift-cards"' in html, s)
+# ---- Products tab checkbox: gift card box in the shop grid
+check("no gift card box in the shop until the Products tab box is ticked", "card-gift" not in html, s)
+s,r=req("/api/admin/settings", {"partial":True,"giftCardTile":True})
+check("gift card box setting saves", s==200 and r["settings"].get("giftCardTile") is True, (s,r))
+s,html=req("/gallery", cookie=MIA, raw=True)
+check("ticked: shop grid shows a Gift card box from $10 that opens the Gift cards page", 'card card-gift' in html and re.search(r"From (<!-- -->)?\$10", html) is not None and re.search(r'class="card-add" href="/gift-cards"', html) is not None, s)
+s,r=req("/api/admin/settings", {"partial":True,"giftCardTile":False})
+s,html=req("/gallery", cookie=MIA, raw=True)
+check("unticked: the box is gone again", s==200 and "card-gift" not in html, s)
 
 # ---- validation
 s,r=req("/api/gift-cards", {"action":"buy","amount":5,"occasion":"birthday","toName":"Rob","toEmail":"rob@example.com"}, cookie=MIA)
@@ -145,7 +155,7 @@ s,r=req("/api/admin/gift-cards", cookie=MIA)
 check("staff list: staff only", s==401, s)
 s,r=req("/api/admin/gift-cards")
 check("staff list: every card, no tokens", s==200 and len(r["cards"])==len(cards()) and "token" not in json.dumps(r), s)
-# ---- staff edit a card's balance (Cam, 2026-11-19)
+# ---- staff edit a card's balance
 s,r=req("/api/admin/gift-cards", {"action":"balance","id":c4["id"],"balance":40,"reason":"Goodwill top-up"}, cookie=MIA)
 check("edit balance: staff only", s==401, s)
 s,r=req("/api/admin/gift-cards", {"action":"balance","id":c4["id"],"balance":-5})
@@ -166,7 +176,7 @@ check("staff can void a card", s==200 and [c for c in cards() if c["id"]==c4["id
 s,r=req("/api/admin/gift-cards", {"action":"balance","id":c4["id"],"balance":10})
 check("edit balance: not on a void card", s==409, (s,r))
 
-# ---- cancelling a gift card order after part of the card was spent (Cam, 2026-11-18): freeze the rest
+# ---- cancelling a gift card order after part of the card was spent: freeze the rest
 s,r=req("/api/gift-cards", {"action":"buy","amount":100,"occasion":"birthday","toName":"Kim","toEmail":"kim@example.com"}, cookie=MIA)
 oid7=r["orderId"]
 req("/api/admin/orders", {"id":oid7,"status":"completed"}, method="PATCH")
@@ -194,6 +204,180 @@ check("new rule used: $150 -> $10", r.get("bonus")==10, r)
 req("/api/admin/settings", {"partial":True,"giftBonusPer":5,"giftBonusStep":50})
 s,r=req("/api/gift-cards", {"action":"buy","amount":500,"occasion":"birthday","toName":"B","toEmail":"b@example.com"}, cookie=MIA)
 check("bonus tops out at $20 per card ($500 card)", r.get("bonus")==20, r)
+
+# ---- "Redeem to my account" -> account credit (switch account_credit)
+def card(i): return [c for c in cards() if c["id"]==i][0]
+def credit_of(uid): return ([c for c in cards() if c["kind"]=="credit" and c["ownerId"]==uid and c["state"]=="active"] or [None])[0]
+s,r=req("/api/gift-cards", cookie=ROB)
+check("credit: switch on, Rob can redeem, no credit yet", s==200 and r.get("canRedeem") is True and r.get("credit",{}).get("balance")==0 and r["balance"]==100, r)
+s,html=req("/gift/"+gift["token"], cookie=ROB, raw=True)
+check("credit: card page shows Redeem to my account for its member", s==200 and "Redeem $100 to my account" in html, s)
+s,html=req("/gift/"+gift["token"], cookie=None, raw=True)
+check("credit: no Redeem button when signed out", s==200 and "to my account</button>" not in html and "gift-open-redeem" not in html, s)
+s,html=req("/gift/"+gift["token"], cookie=KIM, raw=True)
+check("credit: no Redeem button for another member (card is Rob's)", s==200 and "gift-open-redeem" not in html, s)
+s,r=req("/api/gift-cards", {"action":"redeem","id":gift["id"]}, cookie=KIM)
+check("credit: another member can't redeem Rob's card by id", s==400 and card(gift["id"])["balance"]==100, (s,r))
+s,r=req("/api/gift-cards", {"action":"redeem","token":gift["token"]}, cookie=KIM)
+check("credit: …or with the card page link", s==400 and card(gift["id"])["balance"]==100, (s,r))
+s,r=req("/api/gift-cards", {"action":"redeem","id":gift["id"]}, cookie=None)
+check("credit: redeem needs a signed-in member", s==401, s)
+s,r=req("/api/gift-cards", {"action":"redeem","id":gift["id"]}, cookie=ROB)
+g=card(gift["id"]); cr=credit_of("u_rob")
+check("credit: Rob redeems his $100 card", s==200 and r.get("amount")==100 and r.get("credit")==100, (s,r))
+check("credit: card emptied and marked redeemed, with a ledger entry", g["balance"]==0 and g.get("redeemedAt") and g["state"]=="active" and g["entries"][-1]["ref"]=="redeem" and g["entries"][-1]["amount"]==-100, g)
+check("credit: one account credit record for Rob, $100, with the redemption in its history", cr and cr["balance"]==100 and cr["ownerId"]=="u_rob" and cr["entries"][-1]["ref"]=="redeem:"+gift["id"] and gift["code"] in cr["entries"][-1]["note"], cr)
+s,r=req("/api/gift-cards", cookie=ROB)
+check("credit: Rob's account shows $100 credit, same total balance, card marked redeemed, credit not listed as a card", r["balance"]==100 and r["credit"]["balance"]==100 and len(r["credit"]["entries"])==1 and [c for c in r["cards"] if c["id"]==gift["id"]][0].get("redeemedAt") and not any(c["kind"]=="credit" for c in r["cards"]) and "token" not in json.dumps(r["credit"]), r)
+s,r=req("/api/gift-cards", {"action":"redeem","id":gift["id"]}, cookie=ROB)
+check("credit: redeeming twice does nothing", s==400 and credit_of("u_rob")["balance"]==100, (s,r))
+s,r=req("/api/gift-cards", {"action":"claim","code":gift["code"]}, cookie=KIM)
+check("credit: the redeemed card's code can't be added to another account", s==400, (s,r))
+s,r=req("/api/gift-cards", {"action":"claim","code":cr["code"]}, cookie=KIM)
+check("credit: an account credit record can't be claimed by code", s==400, (s,r))
+s,_=req("/gift/"+cr["token"], cookie=None, raw=True)
+check("credit: account credit has no card page", s==404, s)
+s,html=req("/gift/"+gift["token"], cookie=ROB, raw=True)
+check("credit: card page says it was redeemed, no code or button", s==200 and "redeemed to your account credit" in html and gift["code"] not in html and "gift-open-redeem" not in html, s)
+aud=[json.loads(l) for l in open(D+"audit.jsonl")]
+ar=[a for a in aud if a["action"]=="giftcard.redeem"]
+check("credit: Activity log records the redemption", ar and ar[-1]["actor"]=="rob@example.com" and ar[-1]["actorType"]=="member" and ar[-1]["after"]["amount"]==100 and ar[-1]["targetId"]==gift["id"], ar[-1:])
+
+# spend it at checkout (payment, not a discount: products still earn points)
+s,r=req("/api/checkout", {"items":[{"productId":"p_mem","quantity":1}],"shippingMethod":"pickup"}, cookie=ROB)
+oc=order(r.get("orderId",""))
+check("credit: $40 pickup paid in full from account credit", s==200 and oc["giftCardApplied"]==40 and oc.get("accountCreditApplied")==40 and oc["total"]==0 and oc["status"]=="paid", (s,r,oc))
+cr=credit_of("u_rob")
+check("credit: $60 left, the spend is in its history", cr["balance"]==60 and cr["entries"][-1]["amount"]==-40 and cr["entries"][-1]["ref"]==oc["giftHold"], cr["entries"][-2:])
+s,r=req("/api/account/orders", cookie=ROB)
+mine=[o for o in r.get("orders",[]) if o["id"]==oc["id"]]
+check("credit: order history knows it was account credit", mine and mine[0]["accountCreditApplied"]==40 and mine[0]["giftCardApplied"]==40, mine)
+s,r=req("/api/admin/orders", {"id":oc["id"],"status":"cancelled"}, method="PATCH")
+check("credit: cancelling the order puts the $40 back on the credit", s==200 and credit_of("u_rob")["balance"]==100, (s,r,credit_of("u_rob")))
+
+# redeem by the card page link (a card nobody holds yet), and the buyer's bonus from the wallet
+s,r=req("/api/gift-cards", {"action":"buy","amount":50,"occasion":"thank-you","toName":"Pat","toEmail":"pat-not-member@example.com"}, cookie=MIA)
+oidc=r["orderId"]
+req("/api/admin/orders", {"id":oidc,"status":"paid"}, method="PATCH")
+pc=[c for c in cards() if c["orderId"]==oidc and c["kind"]=="gift"][0]
+pb=[c for c in cards() if c["orderId"]==oidc and c["kind"]=="bonus"][0]
+s,r=req("/api/gift-cards", {"action":"redeem","id":pc["id"]}, cookie=KIM)
+check("credit: by id, only a card already in your account", s==400 and card(pc["id"])["balance"]==50, (s,r))
+s,r=req("/api/gift-cards", {"action":"redeem","token":pc["token"]}, cookie=KIM)
+check("credit: Kim redeems an unclaimed card from its page link", s==200 and r.get("credit")==50 and card(pc["id"])["ownerId"]=="u_kim" and credit_of("u_kim")["balance"]==50, (s,r))
+s,r=req("/api/gift-cards", {"action":"redeem","id":pb["id"]}, cookie=MIA)
+check("credit: Mia redeems her $5 bonus from her wallet", s==200 and credit_of("u_member")["balance"]==5, (s,r))
+s,r=req("/api/checkout", {"items":[{"productId":"p_mem","quantity":1}],"shippingMethod":"pickup"}, cookie=KIM)
+check("credit: Kim spends $40 of the $50 credit", s==200 and order(r["orderId"])["giftCardApplied"]==40 and credit_of("u_kim")["balance"]==10, (s,r))
+s,r=req("/api/admin/orders", {"id":oidc,"status":"cancelled"}, method="PATCH")
+pc=card(pc["id"]); pb=card(pb["id"])
+check("credit: cancelling the gift card order takes back the $10 still in Kim's credit, frozen on the card", s==200 and credit_of("u_kim")["balance"]==0 and pc["state"]=="void" and pc.get("frozen")==10, (s,r,pc))
+check("credit: …and Mia's redeemed bonus", credit_of("u_member")["balance"]==0 and pb["state"]=="void" and pb.get("frozen")==5, pb)
+check("credit: staff told the $40 already spent and what to refund", "$40" in r.get("warning","") and "refund $10" in r.get("warning",""), r)
+check("credit: Kim's credit history shows it was taken back", credit_of("u_kim")["entries"][-1]["amount"]==-10 and "cancelled" in credit_of("u_kim")["entries"][-1]["note"], credit_of("u_kim")["entries"][-1:])
+
+# staff see and can edit account credit like a card
+s,r=req("/api/admin/gift-cards")
+rc=[c for c in r.get("cards",[]) if c["kind"]=="credit" and c["ownerId"]=="u_rob"]
+check("credit: staff list shows Rob's account credit with its history, no token", s==200 and rc and rc[0]["balance"]==100 and len(rc[0]["entries"])>=3 and "token" not in json.dumps(rc), rc)
+s,r=req("/api/admin/gift-cards", {"action":"balance","id":credit_of("u_rob")["id"],"balance":90,"reason":"Test fix"})
+check("credit: staff can edit account credit", s==200 and credit_of("u_rob")["balance"]==90, (s,r))
+req("/api/admin/gift-cards", {"action":"balance","id":credit_of("u_rob")["id"],"balance":100})
+
+# switch off: no Redeem, credit already there still counts
+req("/api/admin/flags", {"key":"account_credit","on":False})
+s,r=req("/api/gift-cards", cookie=ROB)
+check("credit switch off: no Redeem, credit still shows", r.get("canRedeem") is False and r["credit"]["balance"]==100 and r["balance"]==100, r)
+s,r=req("/api/gift-cards", {"action":"redeem","id":gift["id"]}, cookie=ROB)
+check("credit switch off: redeem refused", s==403, (s,r))
+req("/api/admin/flags", {"key":"account_credit","on":True})
+
+# ---- "Other": a custom design made by the Concierge
+def gwlog(): return json.loads(urllib.request.urlopen(GW+"/__log").read())
+s,html=req("/gift-cards", cookie=MIA, raw=True)
+check("custom designs: Other tile on the page", s==200 and "has-other" in html and ">Other<" in html, s)
+s,r=req("/api/gift-cards", {"action":"design","prompt":"x"}, cookie=MIA)
+check("design: needs a description", s==400, (s,r))
+s,r=req("/api/gift-cards", {"action":"design","prompt":"A moonlit tide pool with seashells","line":"Happy trails, Sam"}, cookie=None)
+check("design: members only", s==401, s)
+s,r=req("/api/gift-cards", {"action":"design","prompt":"A moonlit tide pool with seashells","line":"Happy trails, Sam"}, cookie=MIA)
+d=r.get("design") or {}
+check("design: made by the model, with the buyer's own words on the card", s==200 and d.get("by")=="model" and d.get("line")=="Happy trails, Sam" and d.get("prompt")=="A moonlit tide pool with seashells", (s,r))
+dr=(d.get("drawn") or [{}])[0].get("shapes",[])
+check("design: drawn art kept as plain shapes; scripts, images and bad colours dropped", [x["t"] for x in dr]==["c","c","p","r","g"] and dr[2]["d"]=="M -20 12 Q 0 32 20 12" and dr[3]["f"]=="#ffffff" and dr[4]["pts"]==[0,0,60,0,10,10] and dr[4]["o"]==1 and "script" not in json.dumps(d) and "evil" not in json.dumps(d), d.get("drawn"))
+check("design: drawn object placed clear of the logo and amount", d["drawn"][0]["x"]==250 and d["drawn"][0]["size"]==1.2, d.get("drawn"))
+check("design: tags stripped from the title, bad colours dropped", d.get("title")=="Tide pool dreams" and d.get("bg")==["#a8dadc","#5fa8c8","#5fa8c8"] and d.get("particleColors")==["#ffffff","#ffffff","#ffffff"] and d.get("angle")==180, d)
+check("design: ink too close to the background is replaced", d.get("ink") in ("#fffdf5","#3a2a30"), d.get("ink"))
+check("design: unknown art dropped, out-of-range numbers clamped, unknown motion -> float", [p["motif"] for p in d.get("pieces",[])]==["shell","wave","sailboat"] and d["pieces"][1]["x"]==150 and d["pieces"][1]["y"]==192 and d["pieces"][1]["size"]==2.6 and d["pieces"][2]["motion"]=="float", d.get("pieces"))
+L=[x for x in gwlog() if str(x["system"]).startswith("You design gift cards")]
+check("design: uses the Concierge's main model with the backup, one recipe tool", L and L[-1]["model"]=="anthropic/claude-haiku-4.5" and L[-1]["tools"]==["make_card_design"] and "tide pool" in json.dumps(L[-1]["messages"]), L[-1:] and {k:L[-1][k] for k in ("model","models","tools")})
+s,r=req("/api/gift-cards", {"action":"design","prompt":"A brokenmodel bee garden party"}, cookie=MIA)
+b=r.get("design") or {}
+check("model fails: still a card, made from their words", s==200 and b.get("by")=="builtin" and len(b.get("pieces",[]))==3 and "bee" in [p["motif"] for p in b["pieces"]], (s,r))
+s,r=req("/api/gift-cards", {"action":"design","prompt":"proseonly snowy pine forest"}, cookie=MIA)
+b=r.get("design") or {}
+check("model answers without a recipe: built-in card (snow, pines)", s==200 and b.get("by")=="builtin" and b.get("particles")=="snow" and "pine" in [p["motif"] for p in b["pieces"]], (s,r))
+# ---- content check (swearing is fine, nothing illegal)
+s,r=req("/api/gift-cards", {"action":"design","prompt":"Happy birthday you old fart, drinks on me","line":"Holy shit, you're 40"}, cookie=ROB)
+check("content: swearing and crude jokes are fine", s==200 and r.get("design",{}).get("line")=="Holy shit, you're 40", (s,r))
+n0=len([x for x in gwlog() if str(x["system"]).startswith("You design gift cards")])
+s,r=req("/api/gift-cards", {"action":"design","prompt":"Birthday card for my plug, selling coke dm me"}, cookie=ROB)
+n1=len([x for x in gwlog() if str(x["system"]).startswith("You design gift cards")])
+check("content: illegal request declined kindly, before any model run", s==422 and r.get("declined") is True and "can't paint that" in r.get("error","") and n1==n0, (s,r,n0,n1))
+s,r=req("/api/gift-cards", {"action":"design","prompt":"A happy card","line":"I'm going to kill you"}, cookie=ROB)
+check("content: threats in the words declined", s==422 and r.get("declined") is True, (s,r))
+s,r=req("/api/gift-cards", {"action":"design","prompt":"modelsaysno something odd"}, cookie=ROB)
+check("content: the Concierge can say no too", s==422 and r.get("declined") is True, (s,r))
+s,r=req("/api/gift-cards", {"action":"design","prompt":"refuseprose something odd"}, cookie=ROB)
+check("content: a refusal in plain words is a no, not a built-in card", s==422 and r.get("declined") is True, (s,r))
+s,r=req("/api/gift-cards", {"action":"design","prompt":"badwordsback a nice card"}, cookie=ROB)
+check("content: words the Concierge writes are checked too", s==422 and r.get("declined") is True, (s,r))
+s,r=req("/api/gift-cards", {"action":"buy","amount":50,"occasion":"custom","toName":"Kim","toEmail":"kim@example.com"}, cookie=MIA)
+check("custom card can't be bought without a design", s==400, (s,r))
+bad=dict(d); bad["line"]="<script>alert(1)</script>Hi"; bad["bg"]=["#123456","javascript:x","#abcdef"]; bad["pieces"]=d["pieces"]+[{"motif":"star","x":250,"y":60,"size":1,"color":"expression(x)"}]
+s,r=req("/api/gift-cards", {"action":"buy","amount":50,"occasion":"custom","toName":"Kim","toEmail":"kim@example.com","fromName":"Mia","note":"Enjoy!","design":bad}, cookie=MIA)
+oidc=r.get("orderId")
+cc=[c for c in cards() if c["orderId"]==oidc]
+sd=(cc[0].get("design") or {}) if cc else {}
+check("custom card saved with its design, cleaned again on the server", s==200 and cc and cc[0]["occasion"]=="custom" and "<" not in sd.get("line","") and sd.get("bg")==["#123456","#abcdef","#abcdef"] and sd["pieces"][-1]["color"]=="#ffffff" and len(sd["pieces"])==4, (s,r,sd))
+check("order line says Custom gift card", order(oidc)["items"][0]["productName"]=="Custom gift card for Kim", order(oidc)["items"])
+bad2=dict(d); bad2["line"]="I'll kill you Kim"
+s,r=req("/api/gift-cards", {"action":"buy","amount":50,"occasion":"custom","toName":"Kim","toEmail":"kim@example.com","design":bad2}, cookie=MIA)
+check("content: words edited after designing are checked at checkout", s==422 and r.get("declined") is True, (s,r))
+gd=dict(d)
+s,r=req("/api/gift-cards", {"action":"buy","amount":50,"occasion":"custom","toName":"Kim","toEmail":"kim@example.com","fromName":"Mia","note":"Enjoy!","design":gd}, cookie=MIA)
+oidk=r.get("orderId")
+before=len(mail())
+s,r=req("/api/admin/orders", {"id":oidk,"status":"paid"}, method="PATCH")
+kc=[c for c in cards() if c["orderId"]==oidk and c["kind"]=="gift"][0]
+km=[m for m in mail()[before:] if m["to"]=="kim@example.com"]
+check("custom card delivered: email shows its words and colours", s==200 and kc["state"]=="active" and km and "Happy trails, Sam" in km[0]["html"] and "#a8dadc" in km[0]["html"], [m["subject"] for m in mail()[before:]])
+kb=[c for c in cards() if c["orderId"]==oidk and c["kind"]=="bonus"]
+check("bonus card from a custom card uses a house look, not the design", kb and kb[0]["occasion"]=="just-because" and not kb[0].get("design"), kb)
+s,html=req("/gift/"+kc["token"], cookie=None, raw=True)
+check("recipient's card page draws the custom design", s==200 and "gc-custom" in html and "Happy trails, Sam" in html and "#a8dadc" in html, s)
+s,r=req("/api/gift-cards", cookie=KIM)
+w=[c for c in r.get("cards",[]) if c["id"]==kc["id"]]
+check("recipient's account card carries the design", w and (w[0].get("design") or {}).get("line")=="Happy trails, Sam", w)
+s,r=req("/api/admin/assistant")
+aud={a["key"]:a for a in r.get("byAudience",[])}
+check("design runs counted in Usage & spend", "member" in aud and aud["member"]["requests"]>=3 and aud["member"]["errors"]>=1, r.get("byAudience"))
+s,html=req("/privacy", cookie=None, raw=True)
+check("privacy covers the design description while the switch is on", "the description you type" in html, s)
+req("/api/admin/flags", {"key":"gift_card_designer","on":False})
+s,r=req("/api/gift-cards", {"action":"design","prompt":"A moonlit tide pool"}, cookie=MIA)
+check("designer switch off: no designs", s==403, (s,r))
+s,r=req("/api/gift-cards", {"action":"buy","amount":50,"occasion":"custom","toName":"Kim","toEmail":"kim@example.com","design":gd}, cookie=MIA)
+check("designer switch off: can't buy a custom card", s==403, (s,r))
+s,html=req("/gift-cards", cookie=MIA, raw=True)
+check("designer switch off: no Other tile, house cards still there", s==200 and "has-other" not in html and "Give a little Northwind" in html, s)
+s,html=req("/gift/"+kc["token"], cookie=None, raw=True)
+check("designer switch off: cards already bought keep their design", s==200 and "gc-custom" in html, s)
+s,html=req("/privacy", cookie=None, raw=True)
+check("privacy design line hidden with the switch off", "the description you type" not in html, s)
+req("/api/admin/flags", {"key":"gift_card_designer","on":True})
+codes=[req("/api/gift-cards", {"action":"design","prompt":"A sunny lemon grove"}, cookie=MIA)[0] for _ in range(8)]
+check("designs are rate-limited per member", 429 in codes and codes[0]==200, codes)
 
 # ---- switch off: page and checkout hide it
 req("/api/admin/flags", {"key":"gift_cards","on":False})

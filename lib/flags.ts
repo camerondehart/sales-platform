@@ -55,6 +55,9 @@ export const FLAG_KEYS = [
   "scheduled_sales",
   "manager_review",
   "pickup_ready",
+  "gift_card_designer",
+  "account_credit",
+  "card_payments",
 ] as const;
 export type FlagKey = (typeof FLAG_KEYS)[number];
 
@@ -266,6 +269,24 @@ export const FLAGS: Record<FlagKey, FlagDef> = {
     label: "Scheduled sitewide sales",
     description: "Marketing → Sitewide sales: one percent off every product, chosen products or a category, from a start to an end time (the shop's local time), without editing each product. The Concierge can schedule, change or end them as cards. Customers get the better of the sitewide sale and a product's own sale (never both); BOGO products keep their BOGO; at most $100 off a unit. Off = no sitewide sale prices anywhere (sales stay saved and come back when it's on).",
     defaults: on,
+    built: true,
+  },
+  gift_card_designer: {
+    label: "Custom gift card designs",
+    description: "Adds an Other choice to the gift card themes: the buyer describes the occasion and what they'd like on it (\"Dad's retirement, a happy fish and dominoes\"), can add their own words for the card, and the Concierge draws it in the same style as the house cards while a painting animation plays. Requests for anything illegal are politely declined (swearing and crude jokes are fine). Uses the Concierge's main model (then the backup model) and counts toward the monthly AI limit; if the model is off, slow or the limit is reached, the card is made from their words without a model. The design is saved with the card, so the recipient's card page, account and emails show it. Needs Gift cards on. Off = the four house themes only; custom cards already bought keep their design.",
+    defaults: { production: false, preview: true, development: true },
+    built: true,
+  },
+  account_credit: {
+    label: "Account credit",
+    description: "Members get a Redeem to my account button on their gift cards (in Account → Gift cards and on the card's own page). It moves what's left on the card into their account credit, shown in Account → Gift cards with its history. Account credit comes off checkout automatically, together with any gift card balance, as payment (products still earn points). The redeemed card can't be added to another account. Staff see each member's credit in Settings → Gift cards and can edit or void it like a card. Needs Gift cards on. Off = no Redeem button; credit already in accounts still shows and still comes off at checkout.",
+    defaults: { production: false, preview: true, development: true },
+    built: true,
+  },
+  card_payments: {
+    label: "Card & Apple Pay checkout",
+    description: "Adds a Pay by card button (card, Apple Pay, Google Pay) on the payment page and after checkout, through Stripe's own secure page; the site never sees the card number. Offered only for orders made up of public-shop products and for gift cards, so a member's order with any members-only product keeps Venmo, Zelle and cash. Stripe's confirmation marks the order Paid (and sends gift cards) with an Activity log entry. Needs STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in Vercel; without them no card button shows. Refunds are done in the Stripe dashboard.",
+    defaults: { production: false, preview: true, development: true },
     built: true,
   },
   pickup_ready: {

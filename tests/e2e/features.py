@@ -996,16 +996,18 @@ req("/api/admin/flags", {"key":"ambassador_pages","on":True})
 def tres(r):
     t=r.get("reply","")
     return json.loads(t.split("TOOLRESULT::",1)[1]) if "TOOLRESULT::" in t else {}
-req("/api/admin/discounts", {"code":"PUBLIC5","type":"fixed","value":5,"publicShop":True})
+# p_pub is on sale ($29.99 → $24.99), and codes never stack on a sale: a $15 code
+# takes $15 off the regular $59.98, which is $5 beyond the $10 the sale already saves.
+req("/api/admin/discounts", {"code":"PUBLIC5","type":"fixed","value":15,"publicShop":True})
 req("/api/admin/discounts", {"code":"MEMONLY","type":"percentage","value":20})
-req("/api/admin/discounts", {"code":"ONCEEACH","type":"fixed","value":3,"publicShop":True,"perCustomerLimit":1})
+req("/api/admin/discounts", {"code":"ONCEEACH","type":"fixed","value":13,"publicShop":True,"perCustomerLimit":1})
 def pbuy(code, email, ip, amb=None):
     b={"items":[{"productId":"p_pub","quantity":2}],"name":"Code Shopper","email":email,"address":_ADDR,"discountCode":code}
     if amb: b["ambassador"]=amb
     _s,_r=req("/api/retail/checkout", b, cookie=None, headers={"x-forwarded-for":ip})
     return _s,_r,next((o for o in jl("orders.json",[]) if o["id"]==_r.get("orderId")), {})
 _s,_x=req("/api/retail/discount", {"code":"public5","subtotal":49.98}, cookie=None, headers={"x-forwarded-for":"10.72.0.1"})
-check("public codes: the shop can check a code without an account", _s==200 and _x.get("ok") and _x.get("amount")==5, (_s,_x))
+check("public codes: the shop can check a code without an account", _s==200 and _x.get("ok") and _x.get("type")=="fixed" and _x.get("value")==15, (_s,_x))
 _s,_x=req("/api/retail/discount", {"code":"MEMONLY","subtotal":49.98}, cookie=None, headers={"x-forwarded-for":"10.72.0.1"})
 check("public codes: a members-only code doesn't work in the shop", _s==200 and not _x.get("ok"), _x)
 _s,_r,_o=pbuy("PUBLIC5","pc1@example.com","10.72.0.2")
@@ -1016,7 +1018,9 @@ _s,_r,_o=pbuy("ONCEEACH","pc3@example.com","10.72.0.4")
 _s2,_r2,_o2=pbuy("ONCEEACH","PC3@example.com","10.72.0.5")
 check("public codes: per-customer limits go by email", _s==200 and _s2==400 and "already used" in _r2.get("error",""), (_s,_s2,_r2))
 _s,_r,_o=pbuy("MAYA10","pc4@example.com","10.72.0.6")
-check("public codes: an ambassador's code works in the shop, gives their community 10% and credits them", _s==200 and _o.get("discountCode")=="MAYA10" and _o.get("discountAmount")==5 and (_o.get("ambassador") or {}).get("via")=="code", (_s,_r,_o.get("ambassador")))
+check("public codes: an ambassador's 10% code doesn't stack on the sale (which saves more), but still credits them", _s==200 and not _o.get("discountCode") and abs(_o["total"]-(49.98+10))<0.001 and (_o.get("ambassador") or {}).get("via")=="code", (_s,_r,_o.get("total"),_o.get("ambassador")))
+_dm=next(d for d in jl("discounts.json",[]) if d["code"]=="MAYA10")
+check("public codes: a code that didn't beat the sale isn't counted as used", not any(u.get("orderId")==_r.get("orderId") for u in _dm.get("usedBy",[])), _dm.get("usedBy"))
 _d=next(d for d in req("/api/admin/discounts")[1]["discounts"] if d["code"]=="MEMONLY")
 req("/api/admin/discounts", {"id":_d["id"],"publicShop":True}, method="PATCH")
 _s,_r,_o=pbuy("MEMONLY","pc5@example.com","10.72.0.7")
@@ -1293,7 +1297,7 @@ req("/api/admin/flags", {"key":"consultation_form","on":True})
 _s,_h=page("/privacy")
 check("privacy: policy page is live and matches the site", _s==200 and "Privacy Policy" in _h and "Northwind Goods" in _h and "Four Peaks" not in _h and "fourpeaks" not in _h and "hashed" in _h and "Do Not Track" in _h and "30 days, then deleted automatically" in _h and "AI" not in _h.split("<article",1)[-1].split("</article>")[0], _s)
 _s,_h=page("/terms")
-check("terms: updated terms (Concierge, consultations, brand state law, links to Privacy)", _s==200 and "Our Concierge" in _h and "/consultation" in _h and "Northwind Goods" in _h and "California" in _h and "laws of the State of" in _h and "Butte" not in _h and "Four Peaks" not in _h and 'href="/privacy"' in _h and "November 18, 2026" in _h, _s)
+check("terms: updated terms (Concierge, consultations, brand state law, links to Privacy)", _s==200 and "Our Concierge" in _h and "/consultation" in _h and "Northwind Goods" in _h and "California" in _h and "laws of the State of" in _h and "Butte" not in _h and "Four Peaks" not in _h and 'href="/privacy"' in _h and "November 30, 2026" in _h, _s)
 check("footer: Privacy linked on every page", 'href="/privacy"' in page("/")[1] and 'href="/privacy"' in page("/retail")[1])
 
 # =============== Seasonal entrance animations (Settings → Entrance animation)

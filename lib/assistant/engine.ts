@@ -4,7 +4,7 @@ import { getAssistantConfig, updateAssistantConfig, type AssistantConfig } from 
 import { chatCompletion, costOf, explainGatewayError, gatewayCredential, GatewayError, type GatewayMessage, resolveAnsweringModel } from "./gateway";
 import { buildSystemPrompt, cachedUsers, OFF_LIMITS } from "./knowledge";
 import { clientIp, overLimit, MESSAGE_LIMITS } from "./limits";
-import { flushUsage, monthKey, monthSpend, recordUsage } from "./usage";
+import { flushUsage, monthKey, monthSpend, recordModelError, recordUsage } from "./usage";
 import { runTool, staffInbox, toolsFor, type ToolContext } from "./tools";
 import { todayItemInfo } from "./adminActions";
 import type { Audience, ChatMessage, ChatReply, WidgetMode } from "./shared";
@@ -350,7 +350,7 @@ export async function handleChat(req: Request, body: { mode?: unknown; messages?
     const detail = err instanceof GatewayError ? `${err.status} ${err.message}` : String(err);
     console.error(`[assistant] chat failed (${audience}): ${detail}`);
     recordUsage({ audience, model: modelUsed, inputTokens, outputTokens, costUsd, toolCalls, error: true, latencyMs });
-    await flushUsage();
+    await Promise.all([flushUsage(), recordModelError({ audience, model: modelUsed, detail })]);
     // Proposals already prepared are still valid and useful — return them.
     const hadWork = ctx.actions.length > 0 || !!ctx.draft;
     return {

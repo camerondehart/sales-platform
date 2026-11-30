@@ -191,4 +191,44 @@ check("visit map: no internet address saved", "Redding" in vblob and "10.62.0" n
 _h=urllib.request.urlopen(BASE+"/privacy").read().decode()
 check("visit map: privacy page says visits are counted per town", "rough town (about city level) your internet (IP) address points to" in _h and "visit counts per town are kept for about 13 months" in _h, _h[:200])
 
+# ---- Sales on the same map: paid orders per shipping town, or the buyer's own town for pickups
+_now=int(time.time()*1000)
+# Baseline first: earlier checks already added paid orders with no town (ord_edge*), so compare against it.
+s,d0=get("/api/admin/login-places?days=7&kind=sale")
+u0=d0.get("unplaced",{})
+check("sales map: answers before any towns are known", s==200 and d0.get("on") and d0.get("kind")=="sale" and d0.get("places")==[] and u0.get("orders")==d0.get("total") and u0.get("noTown")==d0.get("total"), d0)
+_us=json.load(open(D+"users.json"))
+for u in _us:
+    if u["id"]=="u_member": u.update({"addressLine1":"9 Secret Lane","city":"Fresno","state":"CA","postalCode":"93701"})
+json.dump(_us,open(D+"users.json","w"))
+def _ord(i,total,status,addr=None,user="u_guest",method="ship"):
+    o={"id":f"ord_{_now}_sale{i}","userId":user,"userName":"Sam Secretname","userEmail":"sam@example.com","items":[],"shippingMethod":method,"shippingCost":0,"subtotal":total,"total":total,"isInquiry":False,"status":status,"paymentToken":f"s{i}","createdAt":_now-7200000,"paidAt":_now-3600000}
+    if addr: o["shippingAddress"]=dict({"addressLine1":"1 Hidden Rd","postalCode":"95926"},**addr)
+    return o
+_os=json.load(open(D+"orders.json"))
+_os+=[_ord(1,100,"paid",{"city":"chico","state":"California"}),_ord(2,50,"completed",{"city":"Chico","state":"CA"}),
+      _ord(3,40,"picked-up",user="u_member",method="pickup"),_ord(4,999,"cancelled",{"city":"Chico","state":"CA"}),
+      _ord(5,20,"shipped",{"city":"Nowhere","state":"NV"}),_ord(6,500,"pending",{"city":"Chico","state":"CA"})]
+json.dump(_os,open(D+"orders.json","w"))
+s,d=get("/api/admin/login-places?days=7&kind=sale")
+sp={p["city"]:p for p in d.get("places",[])}
+check("sales map: paid orders per town, biggest $ first (cancelled + unpaid left out)", s==200 and d.get("kind")=="sale" and d.get("total")==d0.get("total",0)+4 and abs(d.get("revenue",0)-d0.get("revenue",0)-210)<0.01 and [p["city"] for p in d["places"]]==["Chico","Fresno"] and sp["Chico"]["count"]==2 and sp["Chico"]["revenue"]==150, d)
+check("sales map: shipping town matched to the sign-in town's spot", sp.get("Chico",{}).get("lat")==39.73 and sp["Chico"].get("region")=="CA", d)
+check("sales map: pickup placed at the buyer's own town", sp.get("Fresno",{}).get("count")==1 and sp["Fresno"].get("revenue")==40, d)
+u=d.get("unplaced",{})
+check("sales map: orders with no town or an unknown town counted as not on the map", u.get("orders")==u0.get("orders",0)+1 and abs(u.get("revenue",0)-u0.get("revenue",0)-20)<0.01 and u.get("noTown")==u0.get("noTown") and u.get("notFound")==1 and d.get("pending")==0, d)
+geo=json.loads(urllib.request.urlopen("http://127.0.0.1:4555/__geo").read())
+gq=[g.get("q","") for g in geo if not g.get("photon")]
+check("sales map: only town + state sent to the map lookup (US only)", "fresno, ca" in gq and all(g.get("us") for g in geo if g.get("q") in ("fresno, ca","nowhere, nv")) and not any(x in q for q in gq for x in ("hidden","secret","sam","95926","93701")), geo)
+n=len(gq)
+s,d2=get("/api/admin/login-places?days=7&kind=sale")
+gq2=[g.get("q","") for g in json.loads(urllib.request.urlopen("http://127.0.0.1:4555/__geo").read()) if not g.get("photon")]
+check("sales map: towns looked up once, then cached", d2.get("places")==d.get("places") and len(gq2)==n, (n, gq2))
+blob=json.dumps(d)
+check("sales map: no names, emails or streets sent to the page", not any(x in blob for x in ("Sam","sam@","Hidden","Secret","95926")), blob[:300])
+s,_d=get("/api/admin/login-places?days=7&kind=sale", cookie=MEMBER)
+check("sales map: staff only", s==401, s)
+s,d=get("/api/admin/login-places?days=7")
+check("sales map: sales stay out of sign-ins", d.get("total")==0, d)
+
 print(f"\n{sum(res)}/{len(res)} passed")

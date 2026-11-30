@@ -1,7 +1,8 @@
 "use client";
 
+import GiftCardArt from "@/app/components/GiftCardArt";
 import GiftWallet, { type GiftData, seenGiftIds, markGiftsSeen } from "@/app/components/GiftWallet";
-import { giftApplies } from "@/lib/giftCardRules";
+import { giftApplies, giftLineLabel, giftMoney, GIFT_MIN } from "@/lib/giftCardRules";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import NavIcon from "@/app/components/NavIcon";
@@ -22,6 +23,7 @@ import { brand } from "@/lib/brand";
 import StoreHint from "@/app/components/StoreHint";
 import { FaceIdDevices, FaceIdIcon, FaceIdPrompt, useFaceIdPrompt } from "@/app/components/MemberFaceId";
 import LocalEventNote from "@/app/components/LocalEventNote";
+import CardPayButton from "@/app/components/CardPayButton";
 import ShopCategories from "@/app/components/ShopCategories";
 import { shopCategories, categoryKey } from "@/lib/shopCategories";
 import type { LocalEventNote as LocalEventNoteData } from "@/lib/localEvents";
@@ -48,6 +50,7 @@ type MemberOrder = {
   paymentToken: string | null;
   giftCardOrder?: boolean;
   giftCardApplied?: number;
+  accountCreditApplied?: number;
 };
 
 // Inline line-art icons — stroke-based so they inherit text color
@@ -163,6 +166,7 @@ export default function GalleryClient({
   localEvent = null,
   giftCards = false,
   ambassadorPanel = false,
+  giftTile = false,
 }: {
   products: Product[];
   userName: string;
@@ -184,6 +188,8 @@ export default function GalleryClient({
   giftCards?: boolean;
   /** ambassador_panel: this member is a linked ambassador, so the nav links to their panel. */
   ambassadorPanel?: boolean;
+  /** Products tab "Show gift cards in the shop" (settings giftCardTile + gift_cards switch). */
+  giftTile?: boolean;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Product | null>(null);
@@ -756,6 +762,28 @@ export default function GalleryClient({
                 </button>
               </article>
             ))}
+            {giftTile && activeCat === "all" && (
+              <article
+                className="card card-gift fade-rise"
+                style={{ animationDelay: `${Math.min(visibleProducts.length * 60, 480)}ms` }}
+                onClick={() => router.push("/gift-cards")}
+              >
+                <div className="card-image card-gift-art" aria-hidden="true">
+                  <div className="card-gift-back"><GiftCardArt occasion="holidays" amount={100} size="small" tilt={false} /></div>
+                  <div className="card-gift-front"><GiftCardArt occasion="just-because" amount={50} size="small" tilt={false} /></div>
+                </div>
+                <div className="card-meta">
+                  <div>
+                    <div className="card-name">Gift card</div>
+                    <div className="card-category">Gift cards</div>
+                  </div>
+                  <div className="card-price"><span className="price-now">From {giftMoney(GIFT_MIN)}</span></div>
+                </div>
+                <a className="card-add" href="/gift-cards" onClick={(e) => e.stopPropagation()}>
+                  Send a gift card
+                </a>
+              </article>
+            )}
           </div>
         )}
         <footer className="footnotes">
@@ -953,6 +981,7 @@ export default function GalleryClient({
           settings={settings}
           loyalty={loyalty}
           giftBalance={gifts?.balance || 0}
+          giftCredit={gifts?.credit?.balance || 0}
           onOrderPlaced={() => { loadLoyalty(); loadGifts(); }}
           defaultAddress={{ addressLine1, addressLine2, city, state, postalCode }}
           onClose={() => setCheckoutOpen(false)}
@@ -1054,7 +1083,7 @@ export default function GalleryClient({
                         )}
                         {(o.giftCardApplied || 0) > 0 && (
                           <div className="pay-item" style={{ color: "var(--accent-strong)" }}>
-                            <span>Gift card</span>
+                            <span>{giftLineLabel(o.giftCardApplied, o.accountCreditApplied)}</span>
                             <span>−${(o.giftCardApplied || 0).toFixed(2)}</span>
                           </div>
                         )}
@@ -1218,6 +1247,7 @@ function CheckoutModal({
   settings,
   loyalty,
   giftBalance = 0,
+  giftCredit = 0,
   onOrderPlaced,
   defaultAddress,
   onClose,
@@ -1231,6 +1261,8 @@ function CheckoutModal({
   loyalty: { enabled: boolean; points: number; pointsPerDollarRedeemed: number; minPointsToRedeem: number } | null;
   /** Gift card balance: comes off automatically, shipping included. */
   giftBalance?: number;
+  /** The part of giftBalance that is account credit (Redeem to my account): only changes the line's name. */
+  giftCredit?: number;
   onOrderPlaced: () => void;
   defaultAddress: {
     addressLine1: string;
@@ -1250,7 +1282,8 @@ function CheckoutModal({
   const [codeInput, setCodeInput] = useState("");
   const [codeChecking, setCodeChecking] = useState(false);
   const [codeError, setCodeError] = useState("");
-  const [applied, setApplied] = useState<null | { code: string; amount: number; capped?: boolean; cap?: number }>(null);
+  // The code's rules; the cart works out what it saves (one best discount per item, lib/bundles.ts).
+  const [applied, setApplied] = useState<null | { code: string; type: "percentage" | "fixed"; value: number; cap?: number }>(null);
   // Came through an ambassador's page: their code is ready in the box (press Apply).
   useEffect(() => {
     const code = ambassadorRef()?.code;
@@ -1266,12 +1299,12 @@ function CheckoutModal({
       const res = await fetch("/api/discounts/validate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, subtotal: Math.max(0, subtotal - discount - bundleSavings) }),
+        body: JSON.stringify({ code, subtotal: Math.max(0, base.subtotal - base.discount) }),
       });
       const data = await res.json();
       if (data.ok) {
         // The server says when the limit was reached ($100, or the member's own limit set by staff).
-        setApplied({ code: data.code, amount: data.amount, capped: !!data.capped, cap: typeof data.cap === "number" ? data.cap : undefined });
+        setApplied({ code: data.code, type: data.type === "fixed" ? "fixed" : "percentage", value: Number(data.value) || 0, cap: typeof data.cap === "number" ? data.cap : undefined });
         setCodeError("");
       } else {
         setApplied(null);
@@ -1292,6 +1325,8 @@ function CheckoutModal({
     cash: boolean;
     total: number;
     paidByGift?: boolean;
+    /** Pay by card / Apple Pay now (every item is a public-shop product, lib/cardPay.ts). */
+    cardToken?: string;
   }>(null);
   const [error, setError] = useState("");
 
@@ -1307,15 +1342,18 @@ function CheckoutModal({
   const subtotal = items.reduce((n, i) => n + parsePrice(effectivePrice(i.product)) * i.quantity, 0);
   const hasCashDeals = cartItems.some((i) => i.product.cashOnly);
   const itemCount = items.reduce((n, i) => n + i.quantity, 0);
-  // Same calculation the server charges (lib/bundles.ts).
-  const priced = useMemo(
-    () =>
-      priceCart(
-        items,
-        isInquiry ? [] : bundles,
-        !isInquiry && settings ? { enabled: settings.bundleRuleEnabled, minItems: settings.bundleRuleMinItems, percent: settings.bundleRulePercent } : null
-      ),
+  // Same calculation the server charges (lib/bundles.ts): one best discount per item,
+  // never two on top of each other. `base` is the cart before any code.
+  const cartRule = !isInquiry && settings ? { enabled: settings.bundleRuleEnabled, minItems: settings.bundleRuleMinItems, percent: settings.bundleRulePercent } : null;
+  const base = useMemo(
+    () => priceCart(items, isInquiry ? [] : bundles, cartRule),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [items, bundles, settings, isInquiry]
+  );
+  const priced = useMemo(
+    () => (applied && !isInquiry ? priceCart(items, bundles, cartRule, undefined, { type: applied.type, value: applied.value, cap: applied.cap }) : base),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [base, applied, items, bundles, settings, isInquiry]
   );
   const discount = Math.round((priced.promoSavings + priced.bundleSavings) * 100) / 100;
   // What paying cash at pickup would save on cash-only sales (shown until they choose it).
@@ -1326,27 +1364,24 @@ function CheckoutModal({
     const asCashCart = priceCart(cartItems.map((i) => ({ ...i, product: asCash(i.product) })), bundles, rule);
     return Math.round((now.subtotal - now.discount - (asCashCart.subtotal - asCashCart.discount)) * 100) / 100;
   }, [hasCashDeals, cash, isInquiry, cartItems, bundles, settings]);
-  // A code's amount depends on the prices: check it again when cash deals switch on or off.
-  const cashRef = useRef(cash);
-  useEffect(() => {
-    if (cashRef.current === cash) return;
-    cashRef.current = cash;
-    if (applied && hasCashDeals) applyCode();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cash]);
   const mixSavings = priced.bundleSavings;
   const bundleSavings = priced.ruleSavings; // the "buy N, save X%" rule
-  // A bundle OR a discount code, never both.
-  const codeSavings = isInquiry || mixSavings > 0 ? 0 : applied?.amount || 0;
+  // What the code saves beyond the cart's own deals (0 when they already save more).
+  const codeSavings = isInquiry ? 0 : priced.codeSavings;
 
   // Loyalty redemption
   const [redeemPoints, setRedeemPoints] = useState(0);
   const maxRedeemable = useMemo(() => {
     if (!loyalty?.enabled || isInquiry) return 0;
-    const remaining = Math.max(0, subtotal - discount - bundleSavings - codeSavings);
+    // Points only pay for items with no other discount (no stacking).
+    const remaining = Math.max(0, Math.min(priced.fullPriceLeft, subtotal - discount - bundleSavings - codeSavings));
     const pointsForRemaining = Math.floor(remaining * loyalty.pointsPerDollarRedeemed);
     return Math.min(loyalty.points, pointsForRemaining);
-  }, [loyalty, isInquiry, subtotal, discount, bundleSavings, codeSavings]);
+  }, [loyalty, isInquiry, subtotal, discount, bundleSavings, codeSavings, priced.fullPriceLeft]);
+  // Keep the points inside what they can pay for now (a code or deal can change it).
+  useEffect(() => {
+    if (redeemPoints > maxRedeemable) setRedeemPoints(loyalty && maxRedeemable >= loyalty.minPointsToRedeem ? maxRedeemable : 0);
+  }, [maxRedeemable, redeemPoints, loyalty]);
   const pointsCredit =
     loyalty && redeemPoints > 0
       ? Math.round((redeemPoints / loyalty.pointsPerDollarRedeemed) * 100) / 100
@@ -1397,7 +1432,7 @@ function CheckoutModal({
           items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
           shippingMethod,
           paymentMethod: shippingMethod === "pickup" ? paymentMethod : "invoice",
-          discountCode: mixSavings > 0 ? undefined : applied?.code,
+          discountCode: applied?.code,
           redeemPoints: redeemPoints > 0 ? redeemPoints : undefined,
           note: note.trim() || undefined,
           address: { addressLine1, addressLine2, city, state, postalCode },
@@ -1425,6 +1460,7 @@ function CheckoutModal({
         cash: shippingMethod === "pickup" && paymentMethod === "cash" && !data.paidByGift,
         total: typeof data.giftApplied === "number" ? Math.max(0, Math.round((beforeGift - data.giftApplied) * 100) / 100) : total,
         paidByGift: !!data.paidByGift,
+        cardToken: typeof data.cardToken === "string" ? data.cardToken : undefined,
       });
     } catch {
       setError("Network error. Please try again.");
@@ -1454,11 +1490,19 @@ function CheckoutModal({
                       ? "Paid in full with your gift card, so there's nothing more to pay. A confirmation is on its way to your inbox."
                       : placed.cash
                       ? `No payment needed now — just bring $${placed.total.toFixed(2)} in cash when you pick up. A confirmation with pickup details is on its way to your inbox, along with a button to tap once you've collected it.`
+                      : placed.cardToken
+                      ? `Pay now by card, Apple Pay or Google Pay below. ${placed.emailed ? "Or use the invoice on its way to your inbox to pay with Venmo or Zelle." : "Or pay with Venmo or Zelle from the invoice we'll email you shortly."}`
                       : placed.emailed
                       ? "An invoice with payment instructions is on its way to your inbox. Once you've paid, use the link in the email to let us know."
                       : "We've received your order and will email you an invoice with payment instructions shortly."}
                   </div>
                 </>
+              )}
+
+              {placed.cardToken && !placed.isInquiry && (
+                <div className="checkout-card-pay">
+                  <CardPayButton token={placed.cardToken} total={placed.total} />
+                </div>
               )}
 
               {placed.pickup && !placed.isInquiry && (
@@ -1517,7 +1561,7 @@ function CheckoutModal({
                 )}
                 {codeSavings > 0 && applied && (
                   <div className="pay-item" style={{ color: "var(--accent-strong)" }}>
-                    <span>Code {applied.code}{applied.capped ? capNote(applied.cap) : ""}</span>
+                    <span>Code {applied.code}{priced.codeCapped ? capNote(applied.cap) : ""}</span>
                     <span>−${codeSavings.toFixed(2)}</span>
                   </div>
                 )}
@@ -1535,7 +1579,7 @@ function CheckoutModal({
                 </div>
                 {giftApplied > 0 && (
                   <div className="pay-item checkout-gift-line" style={{ color: "var(--accent-strong)" }}>
-                    <span>🎁 Gift card balance</span>
+                    <span>🎁 {giftCredit > 0 ? (giftCredit + 0.001 >= giftBalance ? "Account credit" : "Gift card & account credit") : "Gift card balance"}</span>
                     <span>−${giftApplied.toFixed(2)}</span>
                   </div>
                 )}
@@ -1598,18 +1642,16 @@ function CheckoutModal({
                   </div>
                 </div>
 
-                {!isInquiry && mixSavings > 0 && (
-                  <div className="field">
-                    <label>Discount code</label>
-                    <div className="field-hint" style={{ margin: 0 }}>Your bundle savings are applied — discount codes can&apos;t be combined with a bundle. Points still work.</div>
-                  </div>
-                )}
-                {!isInquiry && mixSavings === 0 && (
+                {!isInquiry && (
                   <div className="field">
                     <label>Discount code (optional)</label>
                     {applied ? (
                       <div className="code-applied">
-                        <span>✓ <strong>{applied.code}</strong> applied — saving ${applied.amount.toFixed(2)}{applied.capped ? capNote(applied.cap) : ""}</span>
+                        {codeSavings > 0 ? (
+                          <span>✓ <strong>{applied.code}</strong> applied — saving ${codeSavings.toFixed(2)}{priced.codeCapped ? capNote(applied.cap) : ""}</span>
+                        ) : (
+                          <span><strong>{applied.code}</strong> isn&apos;t needed: your cart&apos;s own deals already save you more. Discounts don&apos;t combine, so you always get the best one.</span>
+                        )}
                         <button
                           type="button"
                           onClick={() => { setApplied(null); setCodeInput(""); }}
@@ -1639,6 +1681,9 @@ function CheckoutModal({
                   </div>
                 )}
 
+                {loyalty?.enabled && !isInquiry && loyalty.points >= loyalty.minPointsToRedeem && maxRedeemable === 0 && (
+                  <div className="field-hint">Points can only pay for items that aren&apos;t already discounted, and everything here already has a deal. Discounts don&apos;t combine.</div>
+                )}
                 {loyalty?.enabled && !isInquiry && loyalty.points >= loyalty.minPointsToRedeem && maxRedeemable > 0 && (
                   <div className="field">
                     <label>Use your points ({loyalty.points} available)</label>
@@ -1665,7 +1710,7 @@ function CheckoutModal({
                   </div>
                 )}
 
-                {settings?.bundleRuleEnabled && !isInquiry && bundleSavings === 0 && mixSavings === 0 && (
+                {settings?.bundleRuleEnabled && !isInquiry && bundleSavings === 0 && mixSavings === 0 && itemCount < settings.bundleRuleMinItems && (
                   <div className="bundle-hint">
                     🌿 Add {settings.bundleRuleMinItems - itemCount} more{" "}
                     {settings.bundleRuleMinItems - itemCount === 1 ? "item" : "items"} to save{" "}

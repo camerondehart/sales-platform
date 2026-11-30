@@ -527,6 +527,7 @@ Every night the site emails a full summary with spreadsheet backups attached. If
 </ul>
 <p>Press the green or coloured button on an item (marked ✦) and the Concierge opens and <strong>prepares cards</strong> for it — reminders, approvals, a sale, a draft email. <strong>Nothing happens until you press Confirm on each card</strong>, so read them first. Plain buttons just open the right tab.</p>
 <p>Press <strong>Mark done</strong> when you've handled an item (press again to undo). Ticks are shared — everyone sees them on every device — and reset each day. You rarely need to tick by hand: an item ticks itself off once you've dealt with the cards its button prepared (confirmed at least one, dismissed the rest), or once the campaign it drafted is sent. Items whose problem is fixed (orders paid, codes switched off, weights entered) simply disappear. <em>Do now</em> and <em>Today</em> open automatically; the other groups stay folded until you open them. The list refreshes itself every few minutes and straight after you confirm a card. <kbd>Hide</kbd> folds it away.</p>
+<p>On a phone (or with a mouse), <strong>swipe a card right</strong> to mark it done, or <strong>left to delete it</strong> for today; an <strong>Undo</strong> shows straight after. The same works on the notes in <em>Manager&rsquo;s take</em>: a note you swipe away (done or deleted) is gone for good, and later reviews won&rsquo;t bring it back. The manager also never raises a customer request you&rsquo;ve already marked <em>Resolved</em>.</p>
 <p>On a phone or iPad only the most urgent group starts open; tap any group's heading to open or close it (the site remembers). Right after you sign in (and the first time each day), the card arrives folded: it writes you a gentle hello, a few little leaves float up, and a row of coloured chips drifts down into place — one per group with how many are left. Tap a chip to open the card at that group, or <kbd>Show</kbd> to open it all.</p>
 
 <h3>FAQ page</h3>
@@ -876,7 +877,7 @@ Deleting an event throws away everyone who signed up. If a date moves or a price
 <li><strong>Buy-one-get-one</strong> products keep their BOGO deal and aren't also marked down.</li>
 <li>Members-only products are included when the sale covers them (they still only show in the members' shop).</li>
 <li>Like any percent sale, at most <strong>$100 off one item</strong>.</li>
-<li>Discount codes, bundles and points work on top, exactly as they do with any sale price today.</li>
+<li><strong>Discounts never stack.</strong> A code, a bundle or the cart rule only replaces the sitewide price on items where it saves the customer more. Points can't be used on sale items.</li>
 <li>Your saved prices never change: the Products tab still shows each product's own price while a sale runs.</li>
 <li>The Concierge can do all of it: "Schedule 20% off everything from 12am Black Friday, the whole day" gives you a card to confirm. It can also change or end a sale.</li>
 <li>Pair it with the banner countdown (below) so customers know when it ends. Every change is in the Activity log under <em>Discounts &amp; sales</em>. Switch: <strong>Scheduled sitewide sales</strong> (on).</li>
@@ -886,15 +887,14 @@ Deleting an event throws away everyone who signed up. If a date moves or a price
 <p>A set discount: buy every product in the set, save automatically. For example Sacred Immunity + Revive + Thrive + Harmony capsules, 20% off.</p>
 <ol class="steps">
 <li>Press <kbd>New bundle</kbd>, give it a name, and add the products (with a quantity if it's "2 of these").</li>
-<li>Choose <strong>% off the set</strong> or a <strong>Set price</strong>. The preview shows what one set costs before and after, at today's prices.</li>
+<li>Choose <strong>% off the set</strong> or a <strong>Set price</strong>. The preview shows what one set costs before and after, at regular prices.</li>
 <li>Optionally add start and end dates, then <kbd>Create bundle</kbd>.</li>
 <li>The first time, switch on <strong>Mix-and-match bundle discounts</strong> in Settings → Feature switches.</li>
 </ol>
 <ul>
 <li>It applies once per <em>full</em> set. Two full sets get it twice; a set missing one item gets nothing, and the cart tells them what to add.</li>
-<li>Sale prices count: 20% comes off the price they'd pay anyway.</li>
-<li>Items in a bundle don't also get BOGO or the cart-wide bundle rule. Everything else in the cart still does.</li>
-<li>A bundle <strong>or</strong> a discount code, never both. Points still work.</li>
+<li>The bundle comes off <em>regular</em> prices, never on top of a sale. If the items' own sale prices (or BOGO, the cart rule or the customer's code) save more, the customer gets that instead.</li>
+<li>Items in a bundle don't also get BOGO, the cart-wide bundle rule or a code. Everything else in the cart still can. Points can't be used on bundle items.</li>
 <li>If bundles overlap, the customer gets whichever combination saves them the most.</li>
 </ul>
 <p>Each bundle shows how many orders used it, how much customers saved, and the sales it brought in. <kbd>Pause</kbd> stops it without deleting it.</p>
@@ -912,6 +912,7 @@ Deleting an event throws away everyone who signed up. If a date moves or a price
 <tr><td>Also works in the public shop</td><td>Off = members only (the default). On = anyone can use it in the public shop too, on public products, without an account</td></tr>
 </table>
 <p><strong>The $100 limit:</strong> a percentage code takes at most $100 off one order. To give one member a different limit, open them in Members, press <kbd>Edit</kbd>, and type a dollar amount in <strong>Discount limit ($)</strong>. Leave it blank for the usual $100. It only changes percentage codes for that member; fixed-dollar codes have no limit, and sales, BOGO and bundles keep $100 for everyone.</p>
+<p><strong>Codes never stack on a deal:</strong> the code comes off regular prices and only on items where it beats the deal already there (a sale, sitewide sale, BOGO, bundle or the cart rule). A 20% code on an item already 15% off gives 20% off that item. If the cart's own deals save more, the checkout tells the customer the code isn't needed and the code isn't used up. This is the same in the members' shop and the public shop.</p>
 <p>The dashboard tracks every use, so you can see what's working. Codes that work in the public shop show a <strong>Public shop too</strong> chip. Switch one either way with the <kbd>Public shop too</kbd> / <kbd>Members only</kbd> button in the list. A code linked to an ambassador always works in the public shop.</p>
 <p><strong>Changing a code later:</strong> press <kbd>Edit</kbd> on it in the list. The form above fills in with its settings; change the amount, type, label, last day, limits or public-shop setting and press <kbd>Save changes</kbd> (or <kbd>Cancel</kbd>). The code itself can't be renamed, because orders, use counts and any ambassador are linked to it: make a new code instead. Changes apply from the next checkout; past orders keep what they got. Every edit is in the Activity log.</p>
 <p>The list files codes by state: <strong>Live</strong> (on and still working), <strong>Inactive</strong> (you pressed Deactivate) and <strong>Ended</strong> (past its last day, or every allowed use taken). Ended is the archive: codes move there by themselves and keep their history. Use the search box to find a code or a rep's label, and <strong>Show more</strong> for older ones. A live code within a week of its last day shows an <em>Ends in…</em> tag.</p>
@@ -1086,11 +1087,10 @@ If you upload an old copy of your subscriber list, anyone who had opted out is l
 <h3>Adding an ambassador</h3>
 <ol class="steps">
 <li>Open the <strong>Ambassadors</strong> tab and press <kbd>+ Add an ambassador</kbd>.</li>
-<li><strong>Their page</strong>: name, page address (fills itself in), optional headline, a few words in their voice, a photo (<kbd>Upload photo</kbd>), the <strong>featured products</strong> in order (↑ ↓; none = whole shop; members-only products are marked <em>Members only</em> and show on their page as a locked card with <kbd>Sign in to see</kbd>: visitors get no name, photo or price, and members who sign in come back to the page and see the real product) and their <strong>social links</strong> (each gets its icon). <strong>Page look &amp; welcome</strong>: leave it on <em>Auto</em> and it’s picked from their emoji (👽 or ✨ = Cosmic, 🌸 = Blossom, ☀️ = Golden hour, otherwise Botanical), or choose one. Once saved, <kbd>Preview welcome ↗</kbd> plays it on their page. Untick <em>Play a welcome animation</em> if they&rsquo;d rather their page opened straight away (it keeps its look). <strong>Their emoji</strong> sits on their photo and drifts through their welcome: tap one of the suggestions or type any emoji (empty = the one in their headline), or untick <em>Show an emoji</em> to have none.</li>
+<li><strong>Their page</strong>: name, page address (fills itself in), <strong>their discount code</strong> right under those (pick one, or choose <kbd>+ Make a new code…</kbd>, type it, e.g. SAVE10, and the percent off, and press <kbd>Make code</kbd>: a green ✓ shows once it&rsquo;s saved; it&rsquo;s a normal code you can change under Marketing → Discount codes; it works for their community in the public shop and the members’ shop, and anyone who opens their page finds it already filled in at checkout), optional headline, a few words in their voice, a photo (<kbd>Upload photo</kbd>), the <strong>featured products</strong> in order (↑ ↓; none = whole shop; members-only products are marked <em>Members only</em> and show on their page as a locked card with <kbd>Sign in to see</kbd>: visitors get no name, photo or price, and members who sign in come back to the page and see the real product) and their <strong>social links</strong> (each gets its icon). <strong>Page look &amp; welcome</strong>: leave it on <em>Auto</em> and it’s picked from their emoji (👽 or ✨ = Cosmic, 🌸 = Blossom, ☀️ = Golden hour, otherwise Botanical), or choose one. Once saved, <kbd>Preview welcome ↗</kbd> plays it on their page. Untick <em>Play a welcome animation</em> if they&rsquo;d rather their page opened straight away (it keeps its look). <strong>Their emoji</strong> sits on their photo and drifts through their welcome: tap one of the suggestions or type any emoji (empty = the one in their headline), or untick <em>Show an emoji</em> to have none.</li>
 <li><strong>Their terms</strong>, copied from their agreement:
   <ul>
   <li><strong>Their email</strong>: where progress reports go.</li>
-  <li><strong>Their discount code</strong>: make the code first under Marketing → Discount codes (e.g. 10% off), then pick it here. It works for their community in the public shop and the members’ shop, and anyone who opens their page finds it already filled in at checkout.</li>
   <li><strong>Commission %</strong>: starts at 10 unless you change it.</li>
   <li><strong>Their community&rsquo;s discount</strong> isn&rsquo;t typed in: it&rsquo;s always whatever their code gives (shown under the code, e.g. <em>20% off with TONI3</em>). To change it, <kbd>Edit</kbd> the code under Marketing → Discount codes, and their page, terms and reports follow.</li>
   <li><strong>Room to grow</strong>: optional. The higher rate (e.g. 20) and the goals that earn it; leave the rate blank if there isn&rsquo;t one. Tick <em>Goals met</em> when they get there. New orders then earn the higher rate, and earlier orders keep the rate they were placed at.</li>
@@ -1100,7 +1100,7 @@ If you upload an old copy of your subscriber list, anyone who had opted out is l
   <li><strong>Other terms &amp; notes</strong>: complimentary products sent, content permissions, exclusivity… (staff only).</li>
   </ul>
 </li>
-<li>Press <kbd>Create</kbd>. Open their card, then <kbd>Copy link</kbd> or <kbd>QR code ⬇</kbd> / <kbd>Print QR</kbd> and send it to them.</li>
+<li>Press <kbd>Save new ambassador</kbd> (it stays at the bottom of the screen while you scroll). Open their card, then <kbd>Copy link</kbd> or <kbd>QR code ⬇</kbd> / <kbd>Print QR</kbd> and send it to them.</li>
 </ol>
 <div class="callout warn">
 <strong>Share links and QR codes from the live dashboard</strong>
@@ -1227,9 +1227,11 @@ Everything here works with the <strong>Ambassador pages</strong> switch off, so 
 <ul>
 <li>A 🎁 <strong>Gift cards</strong> button in the members’ shop header opens the gift card page.</li>
 <li>They pick an occasion, an amount ($25, $50, $100, $150, $200, or their own from $10 to $500), who it’s for (name + email) and an optional note.</li>
+<li>With the switch <strong>Custom gift card designs</strong> on, there’s a fifth choice, <strong>Other</strong>: they describe the occasion and what they’d like on it (“Dad’s retirement, a happy fish and dominoes”), can add their own words for the front (up to 28 letters), and press <kbd>Design my card</kbd>. A painting animation plays while the Concierge draws it, and the card appears in the same style as the house cards. Swearing and cheeky jokes are fine; anything illegal (threats, anything sexual involving minors, selling drugs, someone’s private numbers) gets a polite “can’t paint that one”. They can try again (a few times per half hour). The design is saved with the card, so the recipient’s email, card page and account all show it. It uses the Concierge’s main model (Assistant → Model &amp; access) and counts in Usage &amp; spend; if the model is slow or off, or the monthly limit is reached, the card is made from their words without it.</li>
 <li>They see their bonus credit (if any) and pay with Venmo or Zelle like a normal order.</li>
 <li>In <strong>Account → Gift cards</strong> they see cards they’ve received, cards they’ve sent, and a <em>Have a code?</em> box to add a card by its code.</li>
 <li>At checkout any gift balance and bonus credit come off <strong>automatically</strong>, shipping included, as their own line on the order.</li>
+<li>With the switch <strong>Account credit</strong> on, each card has a <kbd>Redeem to my account</kbd> button (in Account → Gift cards, and on the card’s own page when they’re signed in). It moves what’s left on the card into their <strong>account credit</strong>, shown at the top of Account → Gift cards with its history. The card’s code stops working on its own. Credit comes off at checkout the same way, and the order line says <em>Account credit</em>. Here, each member’s credit shows as its own row with a History list; you can Edit balance or Void it like a card. If a gift card order is cancelled after its card was redeemed, the credit still left from that card is taken back.</li>
 </ul>
 
 <h3>How a card gets delivered</h3>
@@ -1670,7 +1672,7 @@ No draft, no undo. Read it once before clicking send.
 <section id="job-sale">
 <h2 class="sec">Run a sale</h2>
 <span class="where">Products · and · Settings · and · Marketing</span>
-<p class="lede">Five separate tools lower a price. Most stack, so be deliberate.</p>
+<p class="lede">Five separate tools lower a price. They never stack: each item gets the one that saves the customer most.</p>
 
 <table>
 <tr><th>Tool</th><th>Where</th><th>Scope</th></tr>
@@ -1688,8 +1690,8 @@ No draft, no undo. Read it once before clicking send.
 <p>Under a product's sale price or promotion, tick <strong>💵 Cash pickup only</strong>. The sale then applies only when the customer chooses <strong>Local pickup</strong> and <strong>Cash at pickup</strong>. Shipped orders and orders paid by invoice pay the regular price. Customers see the regular price with "💵 $32 cash at pickup" under it and a <em>Cash pickup deal</em> chip on the photo. At checkout the cart tells them how much choosing cash at pickup would save, and the price drops as soon as they pick it. It works in the members' gallery and the public shop. The tick shows once <strong>Cash pickup deals &amp; public-shop pickup</strong> is on under Feature switches. Ending the sale clears it. You can also ask the Concierge, for example "put Harmony at $30, cash pickup only".</p>
 
 <div class="callout warn">
-<strong>Discounts stack</strong>
-A sale-priced product, in a qualifying bundle, with a code applied, plus points redeemed will apply all four. Before launching anything, add the items to a cart yourself and read the total line by line.
+<strong>One discount per item, the best one</strong>
+Sales, sitewide sales, BOGO, bundles, the cart rule and discount codes never add up on the same item. For each item the site picks whichever saves the customer most. Bundles, the cart rule and codes are worked out on <em>regular</em> prices, so a 20% code on an item already 15% off gives 20% off, not 32%. A code only counts on the items it beats, and if the cart's own deals already save more, the checkout says the code isn't needed. The cart rule and a code never both apply: the better one wins. The $100 limit on percentage deals still applies. <strong>Loyalty points count as a discount too:</strong> they only pay for items with no other discount, so during a sitewide sale most carts can't use points. Gift card balance is payment, not a discount, so it always works.
 </div>
 </section>
 
@@ -1743,7 +1745,7 @@ A sale-priced product, in a qualifying bundle, with a code applied, plus points 
 <ul>
 <li><strong>No points after an order?</strong> They're added an hour after the order is marked Completed, not when it's placed or paid. Settings → Sales &amp; loyalty rules → Points check shows any order that doesn't match. Check loyalty is switched on in Settings.</li>
 <li><strong>Can't use points at checkout?</strong> They need at least the minimum, and they must be shopping in the members' area.</li>
-<li>Points stack with sales, bundles and codes. Build a test basket to see the total line by line.</li>
+<li><strong>Can't use points on this order?</strong> Points count as a discount, and discounts never stack: points only pay for items with no sale, BOGO, bundle, cart rule or code. If everything in the cart already has a deal, checkout says so. Build a test basket to see the total line by line.</li>
 </ul>
 </section>
 
@@ -1832,7 +1834,7 @@ Payment links opened inside some email preview windows hang, because those windo
 <p class="faq-a">Check <strong>Where it sells</strong> on that product. "Public shop only" is invisible to members; "Members only" is invisible to the public. The tag on the card tells you at a glance.</p>
 
 <p class="faq-q">The checkout total looks wrong.</p>
-<p class="faq-a">Discounts stack. Check the product's sale price and promotion, the bundle rule in Settings, any code, and points being redeemed. Build the cart yourself and watch each line.</p>
+<p class="faq-a">Discounts don't stack: each item gets its single best discount (sale, sitewide sale, BOGO, bundle, cart rule or code), worked out on regular prices. Points only pay for items left with no discount. If a code saved less than its full amount, the items it skipped already had a better deal. Build the cart yourself and watch each line.</p>
 
 <p class="faq-q">An event's date or location changed.</p>
 <p class="faq-a">Click <strong>Edit</strong> on the event and change it there. Never delete it and build a new one, because that loses everyone who already signed up. After saving, open <strong>Registrations</strong> and message the people on the list, since the site does not tell them automatically.</p>

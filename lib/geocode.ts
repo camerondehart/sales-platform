@@ -75,6 +75,29 @@ const cache = new VersionedStore<CacheRow>({
 });
 
 const keyOf = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 200);
+const cacheKey = (query: string, geocoder: Geocoder) => keyOf(query) && (geocoder.name === "nominatim" ? "" : `${geocoder.name} `) + keyOf(query);
+
+/**
+ * Many lookups from the cache in one read, no live calls (the sales map).
+ * point = found, null = a recent miss, undefined = not looked up yet.
+ */
+export async function peekCached(queries: string[], geocoder: Geocoder = nominatim): Promise<Map<string, GeoPoint | null | undefined>> {
+  const out = new Map<string, GeoPoint | null | undefined>();
+  let rows: CacheRow[] = [];
+  try {
+    rows = (await cache.read()).data;
+  } catch {
+    /* unreadable: everything counts as not looked up */
+  }
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const q of queries) {
+    const hit = byId.get(cacheKey(q, geocoder));
+    if (hit && !hit.miss && typeof hit.lat === "number" && typeof hit.lng === "number") out.set(q, { lat: hit.lat, lng: hit.lng, label: hit.label });
+    else if (hit?.miss && Date.now() - hit.at < MISS_TTL_MS) out.set(q, null);
+    else out.set(q, undefined);
+  }
+  return out;
+}
 
 /**
  * Cached lookup. Never throws: a provider error comes back as
@@ -82,7 +105,7 @@ const keyOf = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().
  */
 export async function geocodeCached(query: string, geocoder: Geocoder = nominatim): Promise<{ point: GeoPoint | null; cached: boolean; error?: string }> {
   // Each geocoder keeps its own cache rows (a US-only answer can differ from a worldwide one).
-  const key = keyOf(query) && (geocoder.name === "nominatim" ? "" : `${geocoder.name} `) + keyOf(query);
+  const key = cacheKey(query, geocoder);
   if (!key) return { point: null, cached: false, error: "No address to look up." };
   try {
     const hit = (await cache.read()).data.find((r) => r.id === key);

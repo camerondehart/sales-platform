@@ -12,18 +12,25 @@
 // or until then to whoever signs in with the recipient's email, or claims it
 // with its code. Spending writes a negative entry under the order's hold key;
 // cancelling that order puts it back.
+//
+// Account credit (switch account_credit): a member can press
+// "Redeem to my account" on a card. Its balance moves onto their one account
+// credit record (kind "credit", in this same store, so checkout spends it,
+// cancelling puts it back, and staff can edit it like any card). Each move is
+// a "redeem" entry on the card and a "redeem:<card id>" entry on the credit.
 
 import { brand } from "./brand";
 import path from "path";
 import crypto from "crypto";
 import { VersionedStore } from "./versionedStore";
 import { giftMoney, type GiftOccasion } from "./giftCardRules";
+import type { GiftDesign } from "./giftDesign";
 
 export type GiftCardEntry = {
   at: number;
   /** Negative = spent, positive = put back. */
   amount: number;
-  /** The order's hold key (spent / put back), "issue", or "staff" (balance changed in admin). */
+  /** The order's hold key (spent / put back), "issue", "staff" (balance changed in admin), "redeem" / "redeem:<card id>" / "unredeem:<card id>" (account credit). */
   ref: string;
   orderId?: string;
   note: string;
@@ -35,7 +42,8 @@ export type GiftCard = {
   code: string;
   /** Secret for the public card page /gift/<token>. */
   token: string;
-  kind: "gift" | "bonus";
+  /** "credit" = the member's account credit (one per member; never has a page, email or code of its own to share). */
+  kind: "gift" | "bonus" | "credit";
   amount: number;
   balance: number;
   occasion: GiftOccasion;
@@ -47,6 +55,8 @@ export type GiftCard = {
   /** The buyer's own account name (the bonus card is made out to them). */
   buyerName?: string;
   note?: string;
+  /** Occasion "custom": the design the buyer made with the Concierge (lib/giftDesign.ts, always cleaned before saving). */
+  design?: GiftDesign;
   /** The order that pays for it (for a bonus, the gift card order that earned it). */
   orderId: string;
   /** The buyer's bonus, worked out when the card was bought (gift cards only). */
@@ -64,6 +74,8 @@ export type GiftCard = {
   voidReason?: "cancelled" | "staff";
   /** What was left when its order was cancelled after part of it was spent (put back if the order is restored). */
   frozen?: number;
+  /** "Redeem to my account": when this card's balance was moved to the holder's account credit. */
+  redeemedAt?: number;
   entries: GiftCardEntry[];
 };
 
@@ -118,13 +130,84 @@ export function belongsTo(c: GiftCard, user: { id: string; email: string }): boo
   return c.ownerId ? c.ownerId === user.id : lower(c.toEmail) === lower(user.email);
 }
 
-/** A member's cards (active, plus void ones they already held) and spendable balance. */
-export async function giftWallet(user: { id: string; email: string }): Promise<{ cards: GiftCard[]; balance: number }> {
-  const cards = (await allGiftCards())
-    .filter((c) => c.state !== "awaiting" && belongsTo(c, user) && (c.state === "active" || c.ownerId === user.id))
-    .sort((a, b) => (b.deliveredAt || b.createdAt) - (a.deliveredAt || a.createdAt));
-  const balance = cents(cards.filter((c) => c.state === "active").reduce((n, c) => n + c.balance, 0));
-  return { cards, balance };
+/** A member's active account credit record, if they have one. */
+const creditOf = (cards: GiftCard[], userId: string) => cards.find((c) => c.kind === "credit" && c.state === "active" && c.ownerId === userId);
+
+/** What a member sees of their account credit: the balance and its history, newest first. */
+export type AccountCredit = { balance: number; entries: Array<{ at: number; amount: number; note: string }> };
+
+/**
+ * A member's cards (active, plus void ones they already held), their account
+ * credit, and the spendable balance (cards + credit).
+ */
+export async function giftWallet(user: { id: string; email: string }): Promise<{ cards: GiftCard[]; balance: number; credit: AccountCredit }> {
+  const all = await allGiftCards();
+  const mine = all.filter((c) => c.state !== "awaiting" && belongsTo(c, user) && (c.state === "active" || c.ownerId === user.id));
+  const cards = mine.filter((c) => c.kind !== "credit").sort((a, b) => (b.deliveredAt || b.createdAt) - (a.deliveredAt || a.createdAt));
+  const balance = cents(mine.filter((c) => c.state === "active").reduce((n, c) => n + c.balance, 0));
+  const cr = creditOf(all, user.id);
+  const credit: AccountCredit = {
+    balance: cr ? cents(cr.balance) : 0,
+    entries: cr ? cr.entries.slice().reverse().slice(0, 30).map((e) => ({ at: e.at, amount: e.amount, note: e.note })) : [],
+  };
+  return { cards, balance, credit };
+}
+
+/**
+ * "Redeem to my account": move what's left on a card onto
+ * the member's account credit. The card must be active with a balance, and
+ * either theirs already or not in anyone's account yet (same rule as adding
+ * it by code). All in one save, so nothing is lost or counted twice.
+ */
+export async function redeemToCredit(
+  user: { id: string; email: string; name?: string },
+  pick: { id?: string; token?: string }
+): Promise<{ ok: true; amount: number; credit: number; card: GiftCard } | { ok: false; error: string }> {
+  type R = { ok: true; amount: number; credit: number; card: GiftCard } | { ok: false; error: string };
+  return store.mutate<R>((cards) => {
+    const i = cards.findIndex((c) => c.kind !== "credit" && ((pick.id && c.id === pick.id) || (pick.token && pick.token.length >= 20 && c.token === pick.token)));
+    const c = cards[i];
+    if (!c || c.state === "awaiting") return { data: null, result: { ok: false, error: "We couldn't find that gift card." } };
+    if (c.state === "void") return { data: null, result: { ok: false, error: "That gift card is no longer active." } };
+    if (c.ownerId && c.ownerId !== user.id) return { data: null, result: { ok: false, error: "That gift card is already in someone else's account." } };
+    // Through the wallet (by id) it must already be theirs; the card page (token) works like adding the code.
+    if (pick.id && !pick.token && !belongsTo(c, user)) return { data: null, result: { ok: false, error: "We couldn't find that gift card." } };
+    const amt = cents(c.balance);
+    if (!(amt > 0)) return { data: null, result: { ok: false, error: c.redeemedAt ? "This card is already in your account credit." : "There's nothing left on this card." } };
+    const now = Date.now();
+    const out = cards.slice();
+    out[i] = { ...c, ownerId: user.id, balance: 0, redeemedAt: now, entries: [...c.entries, { at: now, amount: -amt, ref: "redeem", note: "Moved to account credit" }] };
+    const entry: GiftCardEntry = { at: now, amount: amt, ref: `redeem:${c.id}`, orderId: c.orderId, note: `Redeemed ${c.kind === "bonus" ? "bonus credit" : "gift card"} ${c.code}` };
+    const j = out.findIndex((x) => x.kind === "credit" && x.state === "active" && x.ownerId === user.id);
+    let credit: number;
+    if (j >= 0) {
+      credit = cents(out[j].balance + amt);
+      out[j] = { ...out[j], amount: cents(out[j].amount + amt), balance: credit, entries: [...out[j].entries, entry] };
+    } else {
+      credit = amt;
+      out.push({
+        id: `gc_${now}_${crypto.randomBytes(4).toString("hex")}`,
+        code: newCode(new Set(cards.map((x) => x.code))),
+        token: crypto.randomBytes(24).toString("hex"),
+        kind: "credit",
+        amount: amt,
+        balance: amt,
+        occasion: "just-because",
+        toName: user.name || c.toName,
+        toEmail: lower(user.email),
+        fromName: brand.shortName,
+        fromEmail: "",
+        fromUserId: "",
+        orderId: "",
+        state: "active",
+        ownerId: user.id,
+        createdAt: now,
+        deliveredAt: now,
+        entries: [entry],
+      });
+    }
+    return { data: out, result: { ok: true, amount: amt, credit, card: out[i] } };
+  });
 }
 
 /** Cards bought by this member (any state), for "Cards you've sent". */
@@ -193,7 +276,7 @@ export async function activateForOrder(orderId: string, findMember: (email: stri
           kind: "bonus",
           amount: c.bonus!,
           balance: c.bonus!,
-          occasion: c.occasion,
+          occasion: c.occasion === "custom" ? "just-because" : c.occasion,
           toName: c.buyerName || c.fromName,
           toEmail: c.fromEmail,
           fromName: brand.shortName,
@@ -227,13 +310,18 @@ export async function markEmailed(ids: string[]): Promise<void> {
 
 /** What's been spent from a card at checkout so far (net of anything put back). Staff edits don't count. */
 export function spentFrom(c: GiftCard): number {
-  return cents(-c.entries.filter((e) => !["issue", "staff", "restore", "cancel"].includes(e.ref)).reduce((n, e) => n + e.amount, 0));
+  return cents(-c.entries.filter((e) => !["issue", "staff", "restore", "cancel", "redeem", "unredeem"].includes(e.ref) && !/^(un)?redeem:/.test(e.ref)).reduce((n, e) => n + e.amount, 0));
+}
+
+/** What's been moved from a card to account credit (net of anything taken back by a cancel). */
+export function redeemedFrom(c: GiftCard): number {
+  return cents(-c.entries.filter((e) => e.ref === "redeem" || e.ref === "unredeem").reduce((n, e) => n + e.amount, 0));
 }
 
 /**
  * The gift card order was cancelled: void its cards (and the bonus).
  * A card that was already partly spent is voided too, and what's left on it
- * is frozen (Cam, 2026-11-18): it can't be spent, it's kept on the card, and
+ * is frozen: it can't be spent, it's kept on the card, and
  * it comes back if the order is restored. Those cards are reported back with
  * how much was spent, so staff know what to refund.
  */
@@ -242,12 +330,25 @@ export async function voidForOrder(orderId: string): Promise<{ voided: number; s
     let voided = 0;
     const now = Date.now();
     const spent: Array<{ card: GiftCard; spent: number; frozen: number }> = [];
-    const out = cards.map((c) => {
-      if (c.orderId !== orderId || c.state === "void") return c;
+    const out = cards.slice();
+    for (let i = 0; i < out.length; i++) {
+      const c = out[i];
+      if (c.kind === "credit" || c.orderId !== orderId || c.state === "void") continue;
       voided++;
-      const used = c.state === "active" ? spentFrom(c) : 0;
-      if (used > 0) {
-        const left = cents(c.balance);
+      let used = c.state === "active" ? spentFrom(c) : 0;
+      // Redeemed to account credit: take back what's still there, and count the rest as spent.
+      const moved = c.state === "active" ? redeemedFrom(c) : 0;
+      let back = 0;
+      if (moved > 0) {
+        const j = c.ownerId ? out.findIndex((x) => x.kind === "credit" && x.state === "active" && x.ownerId === c.ownerId) : -1;
+        if (j >= 0) {
+          back = cents(Math.min(moved, Math.max(0, out[j].balance)));
+          if (back > 0) out[j] = { ...out[j], balance: cents(out[j].balance - back), entries: [...out[j].entries, { at: now, amount: -back, ref: `unredeem:${c.id}`, orderId, note: `Taken back: ${c.code}'s order was cancelled` }] };
+        }
+        used = cents(used + moved - back);
+      }
+      if (used > 0 || back > 0) {
+        const left = cents(c.balance + back);
         const frozenCard: GiftCard = {
           ...c,
           state: "void",
@@ -255,13 +356,18 @@ export async function voidForOrder(orderId: string): Promise<{ voided: number; s
           voidReason: "cancelled",
           balance: 0,
           frozen: left,
-          entries: [...c.entries, { at: now, amount: -left, ref: "cancel", orderId, note: "Frozen: order cancelled" }],
+          entries: [
+            ...c.entries,
+            ...(back > 0 ? [{ at: now, amount: back, ref: "unredeem", orderId, note: "Taken back from account credit: order cancelled" }] : []),
+            { at: now, amount: -left, ref: "cancel", orderId, note: "Frozen: order cancelled" },
+          ],
         };
-        spent.push({ card: frozenCard, spent: used, frozen: left });
-        return frozenCard;
+        if (used > 0) spent.push({ card: frozenCard, spent: used, frozen: left });
+        out[i] = frozenCard;
+        continue;
       }
-      return { ...c, state: "void" as const, voidedAt: now, voidReason: "cancelled" as const };
-    });
+      out[i] = { ...c, state: "void" as const, voidedAt: now, voidReason: "cancelled" as const };
+    }
     return { data: voided ? out : null, result: { voided, spent } };
   });
 }
@@ -310,7 +416,7 @@ export async function claimByCode(user: { id: string; email: string }, rawCode: 
   return store.mutate<R>((cards) => {
     const i = cards.findIndex((c) => c.code === code);
     const c = cards[i];
-    if (!c || c.state === "awaiting") return { data: null, result: { ok: false, error: "We couldn't find a gift card with that code. Check it and try again." } };
+    if (!c || c.state === "awaiting" || c.kind === "credit") return { data: null, result: { ok: false, error: "We couldn't find a gift card with that code. Check it and try again." } };
     if (c.state === "void") return { data: null, result: { ok: false, error: "That gift card is no longer active." } };
     if (c.ownerId === user.id) return { data: null, result: { ok: true, card: c } };
     if (c.ownerId) return { data: null, result: { ok: false, error: "That gift card is already in someone's account." } };
@@ -324,26 +430,29 @@ export async function claimByCode(user: { id: string; email: string }, rawCode: 
  * Spend `amount` of a member's balance under `hold` (bonus credit first, then
  * the oldest cards). All or nothing: if the balance has changed, nothing is taken.
  */
-export async function spendBalance(user: { id: string; email: string }, amount: number, hold: string, label: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function spendBalance(user: { id: string; email: string }, amount: number, hold: string, label: string): Promise<{ ok: true; fromCredit?: number } | { ok: false; error: string }> {
   const want = cents(amount);
   if (!(want > 0)) return { ok: true };
-  type R = { ok: true } | { ok: false; error: string };
+  type R = { ok: true; fromCredit?: number } | { ok: false; error: string };
+  const rank = (k: GiftCard["kind"]) => (k === "bonus" ? 0 : k === "credit" ? 1 : 2);
   return store.mutate<R>((cards) => {
     const mine = cards
       .map((c, i) => ({ c, i }))
       .filter(({ c }) => c.state === "active" && c.balance > 0 && belongsTo(c, user))
-      .sort((a, b) => (a.c.kind === b.c.kind ? (a.c.deliveredAt || 0) - (b.c.deliveredAt || 0) : a.c.kind === "bonus" ? -1 : 1));
+      .sort((a, b) => (a.c.kind === b.c.kind ? (a.c.deliveredAt || 0) - (b.c.deliveredAt || 0) : rank(a.c.kind) - rank(b.c.kind)));
     const have = cents(mine.reduce((n, x) => n + x.c.balance, 0));
     if (have + 0.001 < want) return { data: null, result: { ok: false, error: `Your gift card balance is now ${giftMoney(have)}. Please check your order and try again.` } };
     const out = cards.slice();
     let left = want;
+    let fromCredit = 0;
     for (const { c, i } of mine) {
       if (left <= 0) break;
       const take = cents(Math.min(c.balance, left));
       left = cents(left - take);
+      if (c.kind === "credit") fromCredit = cents(fromCredit + take);
       out[i] = { ...c, ownerId: c.ownerId || user.id, balance: cents(c.balance - take), entries: [...c.entries, { at: Date.now(), amount: -take, ref: hold, note: label }] };
     }
-    return { data: out, result: { ok: true } };
+    return { data: out, result: { ok: true, ...(fromCredit > 0 ? { fromCredit } : {}) } };
   });
 }
 
@@ -385,15 +494,17 @@ export async function retakeHold(hold: string, orderId?: string): Promise<{ take
 export type WalletCard = {
   id: string;
   code: string;
-  kind: "gift" | "bonus";
+  kind: GiftCard["kind"];
   amount: number;
   balance: number;
   occasion: GiftOccasion;
   toName: string;
   fromName: string;
   note?: string;
+  design?: GiftDesign;
   state: GiftCard["state"];
   deliveredAt?: number;
+  redeemedAt?: number;
   link: string;
 };
 export function toWalletCard(c: GiftCard): WalletCard {
@@ -407,8 +518,10 @@ export function toWalletCard(c: GiftCard): WalletCard {
     toName: c.toName,
     fromName: c.fromName,
     note: c.kind === "gift" ? c.note : undefined,
+    design: c.kind === "gift" ? c.design : undefined,
     state: c.state,
     deliveredAt: c.deliveredAt,
+    ...(c.redeemedAt ? { redeemedAt: c.redeemedAt } : {}),
     link: `/gift/${c.token}`,
   };
 }

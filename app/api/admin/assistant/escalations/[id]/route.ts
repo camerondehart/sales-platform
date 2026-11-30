@@ -1,41 +1,15 @@
 import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
-import { escapeHtml } from "@/lib/invoiceEmail";
+import { handoffReplyHtml } from "@/lib/handoffReply";
 import { getAssistantConfig } from "@/lib/assistant/config";
 import { sendMail, staffInbox } from "@/lib/assistant/tools";
-import { recentEscalations, updateEscalation, type Escalation } from "@/lib/assistant/usage";
+import { recentEscalations, updateEscalation } from "@/lib/assistant/usage";
 import { audited, auditDetail } from "@/lib/audit";
 import { brand, TEAM } from "@/lib/brand";
 
 export const dynamic = "force-dynamic";
 
 const MAX_REPLY = 5000;
-
-function replyHtml(e: Escalation, body: string, assistantName: string): string {
-  const first = e.name.trim().split(/\s+/)[0] || "there";
-  const paragraphs = escapeHtml(body)
-    .split(/\n{2,}/)
-    .map((p) => `<p style="margin:0 0 14px">${p.replace(/\n/g, "<br/>")}</p>`)
-    .join("");
-  // Quote what was actually passed to the team (the request summary), not the
-  // customer's last chat message — that's often just "sure" or "yes please".
-  const asked = e.summary?.trim() || e.transcript?.filter((m) => m.role === "user").slice(-1)[0]?.content;
-  return `
-    <div style="font-family:'Helvetica Neue',Arial,sans-serif;max-width:560px;color:#2b2f27;font-size:15px;line-height:1.6">
-      <p style="margin:0 0 14px">Hi ${escapeHtml(first)},</p>
-      ${paragraphs}
-      <p style="margin:18px 0 0">Warmly,<br/>${TEAM}</p>
-      ${
-        asked
-          ? `<div style="margin-top:26px;padding:12px 14px;background:#f3f6ec;border-left:3px solid #85ba45;font-size:13px;color:#5b6152">
-               <div style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#6fa336;font-weight:700;margin-bottom:4px">Your request to our ${escapeHtml(assistantName)}</div>
-               ${escapeHtml(asked.slice(0, 600))}
-             </div>`
-          : ""
-      }
-      <p style="font-size:12px;color:#81858b;margin-top:20px">Just reply to this email if you have more questions.</p>
-    </div>`;
-}
 
 /**
  * Staff actions on one "handed to the team" request.
@@ -76,7 +50,7 @@ async function POST_handler(req: Request, { params }: { params: { id: string } }
       const emailed = await sendMail(
         existing.email,
         `A reply from the ${brand.shortName} team`,
-        replyHtml(existing, body, config.assistantName || "Concierge"),
+        handoffReplyHtml(existing, body, config.assistantName || "Concierge"),
         staffInbox(config)
       );
       if (!emailed) {

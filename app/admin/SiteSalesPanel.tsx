@@ -159,7 +159,7 @@ export default function SiteSalesPanel({ products }: { products: Product[] }) {
       </h2>
       <p className="field-hint" style={{ marginTop: "-0.4rem" }}>
         {on
-          ? "One percent off every product, chosen products or a category, from a start time to an end time (" + brand.timezoneLabel + " time). Prices change on the site by themselves, no product editing. Customers get the better of this and a product's own sale price (never both); BOGO products keep their BOGO; at most $100 off one item. Discount codes, bundles and points work as they do with any sale."
+          ? "One percent off every product, chosen products or a category, from a start time to an end time (" + brand.timezoneLabel + " time). Prices change on the site by themselves, no product editing. Customers get the better of this and a product's own sale price (never both); BOGO products keep their BOGO; at most $100 off one item. Discounts never stack: a code, bundle or the cart rule only replaces this on items where it saves the customer more. Points only pay for items with no discount."
           : "Off. You can schedule sales now; they only change prices while Feature switches → Scheduled sitewide sales is on."}
       </p>
 

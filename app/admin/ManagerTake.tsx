@@ -1,14 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EVT_ASK } from "@/lib/assistant/shared";
 import { brand } from "@/lib/brand";
+import { itemsOf, type ManagerItem } from "@/lib/assistant/managerPlain";
+import SwipeRow from "./SwipeRow";
 
 // Today panel → "Manager's take": the site manager review's briefing
-// (lib/assistant/managerReview.ts). Calm by default: the headline and a few
-// counts; open it for one section at a time. Suggestions ask the staff
-// Concierge, which still prepares cards you confirm. Undo puts back today's
-// card moves. Run now asks the manager model again.
+// (lib/assistant/managerReview.ts). Part of the Today panel, not a box of its
+// own: the panel's one Show / Hide opens the briefing and the list together.
+// Folded, it is the headline and a few counts; open, one section at a time.
+// Suggestions ask the staff Concierge, which still prepares cards you confirm.
+// Undo puts back today's card moves. Run now asks the manager model again.
 
 export type Manager = {
   at: number;
@@ -18,16 +21,18 @@ export type Manager = {
   wanted?: string;
   primaryError?: string;
   headline?: string;
-  wins?: string[];
-  concerns?: string[];
-  insights?: string[];
-  missed?: string[];
+  wins?: Array<ManagerItem | string>;
+  concerns?: Array<ManagerItem | string>;
+  insights?: Array<ManagerItem | string>;
+  missed?: Array<ManagerItem | string>;
   actions?: Array<{ title: string; ask: string }>;
   tweaks?: Array<{ id: string; priority?: string; hide?: boolean; why: string; task?: string }>;
   undone?: boolean;
   today?: boolean;
   logEntries?: number;
   briefed?: number;
+  /** Notes staff swiped away (their text). */
+  cleared?: string[];
 };
 
 type Tab = "missed" | "concerns" | "insights" | "wins";
@@ -48,12 +53,43 @@ function ago(t: number): string {
   return new Date(t).toLocaleString("en-US", { timeZone: brand.timezone, weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
-export default function ManagerTake({ manager, onChanged }: { manager: Manager | null | undefined; onChanged: () => void }) {
+export default function ManagerTake({ manager, onChanged, open, onToggle }: { manager: Manager | null | undefined; onChanged: () => void; open: boolean; onToggle: () => void }) {
   const [busy, setBusy] = useState<"" | "run" | "undo">("");
   const [msg, setMsg] = useState("");
-  const [open, setOpen] = useState(false);
+  const foldRef = useRef<HTMLDivElement>(null);
+  // Folded details can't be tabbed into or read out (same as the Today list).
+  useEffect(() => {
+    foldRef.current?.toggleAttribute("inert", !open);
+  }, [open, manager]);
   const [tab, setTab] = useState<Tab | null>(null);
   const [showMoves, setShowMoves] = useState(false);
+  // Swipe a note right (Done) or left (Delete): off the card, and later reviews won't raise it again.
+  const [gone, setGone] = useState<Set<string>>(new Set());
+  const [back, setBack] = useState<Set<string>>(new Set()); // undone here, before the card reloads
+  const [lastGone, setLastGone] = useState<{ kind: Tab; text: string; how: "done" | "deleted" } | null>(null);
+  const clear = (kind: Tab, text: string, how: "done" | "deleted" | "undo") => {
+    const flip = (on: boolean) => {
+      const put = (prev: Set<string>, add: boolean) => {
+        const next = new Set(prev);
+        if (add) next.add(text);
+        else next.delete(text);
+        return next;
+      };
+      setGone((prev) => put(prev, on));
+      setBack((prev) => put(prev, !on));
+    };
+    flip(how !== "undo");
+    setLastGone(how === "undo" ? null : { kind, text, how });
+    fetch("/api/admin/manager-review", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "clear", kind, text, how }) })
+      .then((r) => {
+        if (!r.ok) throw new Error("not saved");
+      })
+      .catch(() => {
+        flip(how === "undo");
+        setLastGone(null);
+        setMsg("That didn't save. Try again.");
+      });
+  };
 
   const post = async (action: "run" | "undo") => {
     setBusy(action);
@@ -76,9 +112,12 @@ export default function ManagerTake({ manager, onChanged }: { manager: Manager |
   };
 
   const m = manager;
-  const lists: Record<Tab, string[]> = { missed: m?.missed || [], concerns: m?.concerns || [], insights: m?.insights || [], wins: m?.wins || [] };
+  const keep = (v: Manager["missed"]) => itemsOf(v).filter((x) => gone.has(x.text) ? false : back.has(x.text) || !(m?.cleared || []).includes(x.text));
+  const lists: Record<Tab, ManagerItem[]> = { missed: keep(m?.missed), concerns: keep(m?.concerns), insights: keep(m?.insights), wins: keep(m?.wins) };
   const tabs = TABS.filter(([k]) => lists[k].length > 0);
-  const active: Tab | undefined = tab && lists[tab].length ? tab : tabs[0]?.[0];
+  // Missed always has a tab, so "nothing missed" is said plainly.
+  const shown = TABS.filter(([k]) => k === "missed" || lists[k].length > 0);
+  const active: Tab | undefined = tab && (tab === "missed" || lists[tab].length) ? tab : (tabs[0]?.[0] ?? "missed");
   const tweaks = m?.today && !m.undone ? m.tweaks || [] : [];
   const fellBack = !!(m?.ok && m.wanted && m.model && short(m.wanted) !== short(m.model));
 
@@ -86,7 +125,7 @@ export default function ManagerTake({ manager, onChanged }: { manager: Manager |
     <div className={`mt${open ? " is-open" : ""}`} aria-label="Manager's take">
       <div className="mt-head">
         <span className="mt-mark" aria-hidden="true">✦</span>
-        <button type="button" className="mt-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <button type="button" className="mt-toggle" onClick={onToggle} aria-expanded={open}>
           <span className="mt-kicker">
             Manager&apos;s take{m?.ok ? <span className="mt-when"> · {ago(m.at)}</span> : null}
           </span>
@@ -100,35 +139,54 @@ export default function ManagerTake({ manager, onChanged }: { manager: Manager |
                   {lists[k].length} {k === "missed" ? "missed" : k === "concerns" ? "to watch" : k === "wins" ? "going well" : lists[k].length === 1 ? "insight" : "insights"}
                 </span>
               ))}
-              <span className="mt-more">Details ▾</span>
             </span>
           )}
         </button>
-        <button type="button" className="mt-run" onClick={() => post("run")} disabled={!!busy} title="Ask the manager to look over everything again" aria-label="Run now">
-          <span className={busy === "run" ? "tb-spin" : ""}>↻</span>
-          <span className="mt-run-text">{busy === "run" ? "Reviewing" : "Run now"}</span>
-        </button>
       </div>
+      {/* No briefing yet: Run now stays in reach; otherwise it lives inside the details. */}
+      {!m?.ok && (
+        <div className="mt-row">
+          <button type="button" className="mt-link mt-run-link" onClick={() => post("run")} disabled={!!busy}>
+            <span className={busy === "run" ? "tb-spin" : ""}>↻</span> {busy === "run" ? "Reviewing…" : "Run now"}
+          </button>
+        </div>
+      )}
 
       {msg && <div className="mt-msg">{msg}</div>}
       {!m?.ok && m?.error && <div className="mt-msg mt-err">{m.error}</div>}
 
-      {open && m?.ok && (
+      {m?.ok && (
+        <div className={`tb-fold${open ? "" : " is-closed"}`} ref={foldRef} aria-hidden={!open}>
+        <div className="tb-fold-inner">
         <div className="mt-body">
-          {tabs.length > 0 && active && (
+          {active && (
             <>
               <div className="mt-tabs" role="tablist">
-                {tabs.map(([k, label]) => (
+                {shown.map(([k, label]) => (
                   <button key={k} type="button" role="tab" aria-selected={active === k} className={`mt-tab mt-c-${k}${active === k ? " on" : ""}`} onClick={() => setTab(k)}>
                     {label} <b>{lists[k].length}</b>
                   </button>
                 ))}
               </div>
               <ul className={`mt-items mt-c-${active}`}>
-                {lists[active].map((x, i) => (
-                  <li key={i}>{x}</li>
+                {lists[active].map((x) => (
+                  <SwipeRow key={x.text} as="li" onDone={() => clear(active, x.text, "done")} onDelete={() => clear(active, x.text, "deleted")}>
+                    {x.text}
+                    {x.todo && (
+                      <span className="mt-todo">
+                        <b>What to do:</b> {x.todo}
+                      </span>
+                    )}
+                  </SwipeRow>
                 ))}
+                {!lists[active].length && <li className="mt-none">{active === "missed" ? "Nothing missed." : "Nothing left here."}</li>}
               </ul>
+              {lastGone && gone.has(lastGone.text) && (
+                <div className="sw-undo" role="status">
+                  <span>{lastGone.how === "done" ? "Marked done." : "Deleted."} It won&apos;t come back on later reviews.</span>
+                  <button type="button" className="mt-link" onClick={() => clear(lastGone.kind, lastGone.text, "undo")}>Undo</button>
+                </div>
+              )}
             </>
           )}
 
@@ -169,6 +227,11 @@ export default function ManagerTake({ manager, onChanged }: { manager: Manager |
             </div>
           )}
 
+          <div className="mt-row">
+            <button type="button" className="mt-link mt-run-link" onClick={() => post("run")} disabled={!!busy} title="Ask the manager to look over everything again">
+              <span className={busy === "run" ? "tb-spin" : ""}>↻</span> {busy === "run" ? "Reviewing…" : "Run again"}
+            </button>
+          </div>
           <div className="mt-foot">
             {short(m.model)}
             {m.logEntries !== undefined ? ` · read ${m.logEntries} Activity log entries` : ""}
@@ -179,6 +242,8 @@ export default function ManagerTake({ manager, onChanged }: { manager: Manager |
               {short(m.wanted)} didn&apos;t write this{m.primaryError ? ` (${m.primaryError})` : ""}, so your backup model {short(m.model)} did. Batch models may not answer live requests; pick a regular model if this keeps happening.
             </div>
           )}
+        </div>
+        </div>
         </div>
       )}
     </div>

@@ -3,6 +3,8 @@
 import { useRef, type CSSProperties } from "react";
 import { brand } from "@/lib/brand";
 import { GIFT_OCCASIONS, giftMoney, occasionOf } from "@/lib/giftCardRules";
+import { designBackground, type DrawnShape, type GiftDesign } from "@/lib/giftDesign";
+import { motifShape } from "./GiftMotifs";
 
 // The animated gift card . One card per occasion, each with
 // its own still art (SVG) and a few moving particles, a slow foil shimmer and
@@ -23,6 +25,10 @@ type Props = {
   tilt?: boolean;
   size?: "full" | "small";
   className?: string;
+  /** Occasion "custom": the design recipe (lib/giftDesign.ts), drawn here. */
+  design?: GiftDesign | null;
+  /** Custom design just arrived: paint it in piece by piece. */
+  paintIn?: boolean;
 };
 
 // Particle positions are fixed (not random) so server and browser agree.
@@ -145,9 +151,50 @@ function Art({ occasion }: { occasion: string }) {
   }
 }
 
-export default function GiftCardArt({ occasion: raw, amount, toName, fromName, bonus, reveal, tilt = true, size = "full", className }: Props) {
-  const occasion = occasionOf(raw);
-  const line = bonus ? "Thank you" : GIFT_OCCASIONS.find((o) => o.key === occasion)?.line || "A gift for you";
+// One shape the Concierge drew (already cleaned by cleanDesign: numbers and colours only).
+function Shape({ s }: { s: DrawnShape }) {
+  const paint = { fill: s.t === "l" ? "none" : s.f, stroke: s.s, strokeWidth: s.s ? s.w : undefined, opacity: s.o, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
+  switch (s.t) {
+    case "c": return <circle cx={s.x} cy={s.y} r={s.r} {...paint} />;
+    case "e": return <ellipse cx={s.x} cy={s.y} rx={s.rx} ry={s.ry} transform={s.a ? `rotate(${s.a} ${s.x} ${s.y})` : undefined} {...paint} />;
+    case "r": return <rect x={s.x} y={s.y} width={s.wd} height={s.ht} rx={s.rx} transform={s.a ? `rotate(${s.a} ${s.x + s.wd / 2} ${s.y + s.ht / 2})` : undefined} {...paint} />;
+    case "l": return <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} {...paint} stroke={s.s} strokeWidth={s.w} />;
+    case "g": return <polygon points={s.pts.join(" ")} {...paint} />;
+    case "p": return <path d={s.d} {...paint} />;
+  }
+}
+
+// A custom design: what the Concierge drew, plus any pieces of our own art, placed by the recipe.
+function CustomArt({ design }: { design: GiftDesign }) {
+  const drawn = design.drawn || [];
+  return (
+    <svg className="gc-art" viewBox="0 0 320 200" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+      {drawn.map((o, i) => (
+        <g key={`d${i}`} transform={`translate(${o.x} ${o.y}) rotate(${o.rotate}) scale(${o.size})`}>
+          <g className="gc-piece" style={{ animationDelay: `${0.35 + i * 0.25}s` }}>
+            <g className={o.motion === "none" ? undefined : `gc-m-${o.motion}`} style={{ animationDelay: `${-i * 1.3}s` }}>
+              {o.shapes.map((s, j) => <Shape key={j} s={s} />)}
+            </g>
+          </g>
+        </g>
+      ))}
+      {design.pieces.map((p, i) => (
+        <g key={i} transform={`translate(${p.x} ${p.y}) rotate(${p.rotate}) scale(${p.size})`} opacity={p.opacity}>
+          <g className="gc-piece" style={{ animationDelay: `${0.35 + (drawn.length + i) * 0.22}s` }}>
+            <g className={p.motion === "none" ? undefined : `gc-m-${p.motion}`} style={{ animationDelay: `${-i * 1.3}s` }}>
+              {motifShape(p.motif, p.color)}
+            </g>
+          </g>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+export default function GiftCardArt({ occasion: raw, amount, toName, fromName, bonus, reveal, tilt = true, size = "full", className, design, paintIn }: Props) {
+  const custom = occasionOf(raw) === "custom" && !!design && !bonus ? design : null;
+  const occasion = custom ? "custom" : occasionOf(raw) === "custom" ? "just-because" : occasionOf(raw);
+  const line = bonus ? "Thank you" : custom ? custom.line : GIFT_OCCASIONS.find((o) => o.key === occasion)?.line || "A gift for you";
   const ref = useRef<HTMLDivElement>(null);
 
   function move(e: React.PointerEvent) {
@@ -172,13 +219,15 @@ export default function GiftCardArt({ occasion: raw, amount, toName, fromName, b
   const card = (
     <div
       ref={ref}
-      className={`gc-card gc-${occasion}${bonus ? " gc-bonus" : ""} gc-${size}${className ? ` ${className}` : ""}`}
+      className={`gc-card gc-${occasion}${custom ? ` gc-p-${custom.particles}${paintIn ? " gc-paint-in" : ""}` : ""}${bonus ? " gc-bonus" : ""} gc-${size}${className ? ` ${className}` : ""}`}
+      style={custom ? ({ background: designBackground(custom), "--gc-ink": custom.ink, "--gc-accent": custom.accent, "--gc-c1": custom.particleColors[0], "--gc-c2": custom.particleColors[1], "--gc-c3": custom.particleColors[2] } as CSSProperties) : undefined}
       onPointerMove={move}
       onPointerLeave={leave}
       role="img"
       aria-label={`${bonus ? "Bonus credit" : `${line} gift card`}, ${giftMoney(amount)}${toName ? `, for ${toName}` : ""}${fromName && !bonus ? `, from ${fromName}` : ""}`}
     >
-      <Art occasion={occasion} />
+      {custom ? <CustomArt design={custom} /> : <Art occasion={occasion} />}
+      {custom && paintIn && <div className="gc-wash" aria-hidden="true" />}
       <div className="gc-bits" aria-hidden="true">
         {BITS.map((b, i) => (
           <i key={i} style={{ left: `${b.x}%`, animationDelay: `${b.d}s`, "--gc-s": b.s, "--gc-r": `${b.r}deg` } as CSSProperties} />
@@ -190,7 +239,7 @@ export default function GiftCardArt({ occasion: raw, amount, toName, fromName, b
           <span className="gc-brand">{brand.shortName}</span>
           <span className="gc-peaks gc-mark" aria-hidden="true">{brand.emoji}</span>
         </div>
-        <div className="gc-line">{line}</div>
+        <div className={`gc-line${custom && line.length > 22 ? " gc-line-long" : custom && line.length > 14 ? " gc-line-mid" : ""}`}>{line}</div>
         {toName && <div className="gc-to">for {toName}</div>}
         <div className="gc-bottom">
           <span className="gc-from">{bonus ? "Your bonus credit" : fromName ? `from ${fromName}` : "Gift card"}</span>
@@ -203,14 +252,72 @@ export default function GiftCardArt({ occasion: raw, amount, toName, fromName, b
   if (!reveal) return <div className="gc-stage">{card}</div>;
   return (
     <div className="gc-stage gc-reveal">
-      <div className="gc-envelope" aria-hidden="true">
-        <div className="gc-env-back" />
-        <div className="gc-env-flap" />
+      <div className="gc-reveal-box">
+        <div className="gc-envelope" aria-hidden="true">
+          <div className="gc-env-back" />
+          <div className="gc-env-flap gc-env-flap-open" />
+        </div>
+        <div className="gc-lift">{card}</div>
+        <div className="gc-env-front" aria-hidden="true">
+          <div className="gc-env-pocket" />
+          <div className="gc-env-flap gc-env-flap-shut" />
+        </div>
+        <div className="gc-sparkles" aria-hidden="true">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <i key={i} />)}
+        </div>
       </div>
-      <div className="gc-lift">{card}</div>
-      <div className="gc-env-front" aria-hidden="true" />
-      <div className="gc-sparkles" aria-hidden="true">
-        {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <i key={i} />)}
+    </div>
+  );
+}
+
+const BRUSH_PATH = "M30 150 C 90 40, 160 170, 230 70 S 300 60, 300 120";
+const STATUS = ["Mixing the colors", "Sketching the art", "Painting it in", "Adding a little sparkle", "Letting the paint dry"];
+
+/** While a custom design is being made: swirling paint, a brush at work, glints. */
+export function GiftCardPainting({ step = 0 }: { step?: number }) {
+  const status = STATUS[Math.min(step, STATUS.length - 1)];
+  return (
+    <div className="gc-stage">
+      <div className="gc-card gc-painting gc-full" role="status" aria-live="polite" aria-label="Painting your card">
+        <div className="gc-swirl" aria-hidden="true" />
+        <svg className="gc-brush" viewBox="0 0 320 200" preserveAspectRatio="none" aria-hidden="true">
+          <path d={BRUSH_PATH} />
+          <path d="M40 60 C 110 20, 170 110, 280 40" />
+          <path d="M60 180 C 120 120, 200 200, 290 160" />
+          <g>
+            <g transform="rotate(35)">
+              <rect x="-2.5" y="-30" width="5" height="22" rx="2" fill="#8c5a3c" />
+              <rect x="-3.5" y="-9" width="7" height="5" fill="#d8c6a0" />
+              <path d="M-3.5 -4 Q0 8 3.5 -4 Z" fill="#c45b8a" />
+            </g>
+            <animateMotion dur="2.6s" repeatCount="indefinite" path={BRUSH_PATH} keyPoints="0;1;1" keyTimes="0;0.55;1" calcMode="linear" />
+          </g>
+        </svg>
+        <div className="gc-glints" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+        <div className="gc-shine" aria-hidden="true" />
+        <div className="gc-face">
+          <div className="gc-paint-status">
+            <span key={status}>{status}…</span>
+            <small>Our Concierge is painting your card</small>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** "Other" before anything's designed: a blank card waiting for their idea. */
+export function GiftCardIdle() {
+  return (
+    <div className="gc-stage">
+      <div className="gc-card gc-idle gc-full">
+        <div className="gc-glints" aria-hidden="true"><i /><i /><i /></div>
+        <div className="gc-face">
+          <div className="gc-idle-text">
+            Your card, your way
+            <small>Tell us the occasion below and our Concierge will paint it</small>
+          </div>
+        </div>
       </div>
     </div>
   );

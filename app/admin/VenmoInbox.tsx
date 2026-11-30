@@ -173,8 +173,14 @@ export default function VenmoInbox({ onPaid, ordersKey = "" }: { onPaid: () => v
               <p className="field-hint">No sure match. Pick the order it pays for. If it was a real sale that happened away from the site, tap <strong>Handled off-site</strong> to count it as revenue without an order. Dismiss it if it isn&rsquo;t a sale at all.</p>
               <ul className="vi-list">
                 {toSort.map((p) => {
-                  const cands = (p.match?.candidates || []).filter((id) => orderById.has(id));
-                  const rest = data.orders.filter((o) => !cands.includes(o.id) && !(p.notOrders || []).includes(o.id));
+                  const notThis = (o: OpenOrder) => !(p.notOrders || []).includes(o.id);
+                  const newest = (a: OpenOrder, b: OpenOrder) => b.createdAt - a.createdAt;
+                  // Orders already paid by hand for the same amount go up top too, so they
+                  // aren't buried at the bottom of a long list.
+                  const paidSame = (data.paidOrders || []).filter((o) => notThis(o) && typeof p.amount === "number" && Math.abs(o.total - p.amount) < 0.005).sort(newest).map((o) => o.id);
+                  const cands = Array.from(new Set([...(p.match?.candidates || []), ...paidSame])).filter((id) => orderById.has(id));
+                  const rest = data.orders.filter((o) => !cands.includes(o.id) && notThis(o)).sort(newest);
+                  const paidRest = (data.paidOrders || []).filter((o) => !cands.includes(o.id) && notThis(o)).sort(newest);
                   const chosen = pick[p.id] || "";
                   return (
                     <li key={p.id} className="vi-row is-weak">
@@ -184,15 +190,15 @@ export default function VenmoInbox({ onPaid, ordersKey = "" }: { onPaid: () => v
                           <option value="">Choose the order…</option>
                           {cands.length > 0 && (
                             <optgroup label="Same amount">
-                              {cands.map((id) => { const o = orderById.get(id)!; return <option key={id} value={id}>#{o.ref} · {o.name} · {money(o.total)}</option>; })}
+                              {cands.map((id) => { const o = orderById.get(id)!; return <option key={id} value={id}>#{o.ref} · {o.name} · {money(o.total)}{o.paid ? " · paid" : ""}</option>; })}
                             </optgroup>
                           )}
                           <optgroup label="Other unpaid orders">
                             {rest.map((o) => <option key={o.id} value={o.id}>#{o.ref} · {o.name} · {money(o.total)}{o.expired ? " · expired" : ""}</option>)}
                           </optgroup>
-                          {(data.paidOrders || []).length > 0 && (
+                          {paidRest.length > 0 && (
                             <optgroup label="Already paid (link only)">
-                              {(data.paidOrders || []).filter((o) => !(p.notOrders || []).includes(o.id)).map((o) => <option key={o.id} value={o.id}>#{o.ref} · {o.name} · {money(o.total)} · paid</option>)}
+                              {paidRest.map((o) => <option key={o.id} value={o.id}>#{o.ref} · {o.name} · {money(o.total)} · paid</option>)}
                             </optgroup>
                           )}
                         </select>

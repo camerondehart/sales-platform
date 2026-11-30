@@ -20,6 +20,7 @@ export default async function GiftCardsPage() {
   if (!user) redirect("/?next=/gift-cards");
   if (!(await isEnabled("gift_cards").catch(() => false))) redirect("/gallery");
   const s = await getSettings();
+  const designer = await isEnabled("gift_card_designer").catch(() => false);
   const bonus = {
     enabled: s.giftBonusEnabled ?? DEFAULT_GIFT_BONUS.enabled,
     per: s.giftBonusPer ?? DEFAULT_GIFT_BONUS.per,
@@ -29,7 +30,7 @@ export default async function GiftCardsPage() {
   return (
     <>
       <Scene variant="soft" />
-      <GiftCardsClient userName={user.name} bonus={bonus} />
+      <GiftCardsClient userName={user.name} bonus={bonus} designer={designer} />
     </>
   );
 }

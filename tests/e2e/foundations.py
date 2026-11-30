@@ -1,4 +1,4 @@
-import json, urllib.request, time, os
+import json, urllib.request, time, os, re
 BASE="http://127.0.0.1:3470"; GW="http://127.0.0.1:4555"; D="/tmp/final/data/"
 T=json.load(open("/tmp/harness/tokens.json")); ADMIN=f"gallery_admin={T['admin']}"; MEMBER=f"gallery_visitor={T['member']}"
 res=[]
@@ -32,7 +32,7 @@ def confirm(a):
 # ============ Feature flags
 s,r,_=req("/api/admin/flags")
 keys=[f["key"] for f in r.get("flags",[])]
-check("flags: all 38 listed for this environment", s==200 and len(keys)==38 and r["env"]=="development", (s,r))
+check("flags: all 41 listed for this environment", s==200 and len(keys)==41 and r["env"]=="development", (s,r))
 s,r,_=req("/api/admin/flags", cookie=MEMBER)
 check("flags: admin only", s==401, s)
 _s,_fl,_=req("/api/admin/flags")
@@ -359,7 +359,14 @@ mlog=[l for l in gwlog()[n0:] if str(l["system"]).startswith("You are the site m
 check("manager: runs on the manager model and reads the Activity log", s==200 and mlog and mlog[0]["model"]=="anthropic/claude-opus-5.5" and "ACTIVITY LOG SINCE" in mlog[0]["messages"][1]["content"] and "ALREADY PLANNED" in mlog[0]["messages"][1]["content"], (s,r,[l["model"] for l in mlog]))
 after=req("/api/admin/today?fresh=1")[1]
 m=after.get("manager") or {}
-check("manager: briefing on Today", m.get("ok") and m.get("headline")=="Steady week" and m.get("missed")==["A failed email"], m)
+check("manager: briefing on Today", m.get("ok") and m.get("headline")=="Steady week" and (m.get("missed") or [{}])[0].get("text","").startswith("Sam Lee paid $40"), m)
+# Plain English: jargon notes get one rewrite; what's left is plain, Missed/Watch carry one step.
+_rw=[l for l in gwlog()[n0:] if str(l["system"]).startswith("You rewrite the site manager's briefing")]
+check("manager: hard-to-read notes get one plain rewrite", len(_rw)==1 and "PROBLEMS TO FIX" in _rw[0]["messages"][1]["content"], len(_rw))
+_all=" ".join(x.get("text","")+" "+x.get("todo","") for k in ("missed","concerns","insights","wins") for x in (m.get(k) or []))
+check("manager: no log talk left (log, excerpt, window, entries)", not re.search(r"\b(log|excerpt|window|entries)\b", _all, re.I), _all)
+check("manager: every Missed and Watch note says what to do", m.get("missed") and m.get("concerns") and all(x.get("todo") for k in ("missed","concerns") for x in m[k]) and len(m["missed"])==1, (m.get("missed"),m.get("concerns")))
+check("manager: button label rewritten, Concierge ask kept", (m.get("actions") or [{}])[0].get("title")=="Mark Sam's order paid" and m["actions"][0]["ask"].startswith("Prepare payment reminder"), m.get("actions"))
 check("manager: unknown ids refused, real ones applied", all(t["id"]!="nope" for t in m.get("tweaks",[])) and len(m.get("tweaks",[]))==min(2,len(before.get("tasks",[]))), m.get("tweaks"))
 bt=before.get("tasks",[])
 if len(bt)>=2:
@@ -373,7 +380,33 @@ if len(bt)>=2:
 _n=len(json.loads(urllib.request.urlopen(GW+"/__mail").read()))
 req("/api/admin/export-email", {})
 _rep=[m for m in json.loads(urllib.request.urlopen(GW+"/__mail").read())[_n:] if "Manager&rsquo;s take" in str(m.get("html",""))]
-check("manager: take is in the nightly report", _rep and "Steady week" in _rep[0]["html"] and "A failed email" in _rep[0]["html"], len(_rep))
+check("manager: take is in the nightly report, plain, with what to do", _rep and "Steady week" in _rep[0]["html"] and "Sam Lee paid $40" in _rep[0]["html"] and "What to do:" in _rep[0]["html"] and "excerpt" not in _rep[0]["html"], len(_rep))
+# Resolved requests never come back: the manager sees each request's status and dates.
+check("manager: reads customer requests with their status", mlog and "CUSTOMER REQUESTS" in mlog[0]["messages"][1]["content"] and "RESOLVED IN THE LAST 30 DAYS" in mlog[0]["messages"][1]["content"], mlog and mlog[0]["messages"][1]["content"][:300])
+# Swipe a note away (Done / Delete): gone from the card and from later reviews; Undo puts it back.
+_sam=(m.get("missed") or [{}])[0].get("text","")
+s,r,_=req("/api/admin/manager-review", {"action":"clear","kind":"missed","text":_sam,"how":"done"})
+_mc=req("/api/admin/today?fresh=1")[1].get("manager") or {}
+check("manager: swiping a note away is saved", s==200 and _sam in (_mc.get("cleared") or []), (s,r,_mc.get("cleared")))
+s,r,_=req("/api/admin/manager-review", {"action":"clear","kind":"nope","text":_sam,"how":"done"})
+check("manager: a bad swipe is refused", s==400, (s,r))
+n1=len(gwlog())
+req("/api/admin/manager-review", {"action":"run"})
+_ml=[l for l in gwlog()[n1:] if str(l["system"]).startswith("You are the site manager")]
+_mr=req("/api/admin/today?fresh=1")[1].get("manager") or {}
+check("manager: a swiped note doesn't come back on the next review", _ml and "NOTES STAFF ALREADY CLEARED" in _ml[0]["messages"][1]["content"] and _sam[:30] in _ml[0]["messages"][1]["content"] and not any(x.get("text","").startswith("Sam Lee paid $40") for x in (_mr.get("missed") or [])), _mr.get("missed"))
+s,r,_=req("/api/admin/manager-review", {"action":"clear","kind":"missed","text":_sam,"how":"undo"})
+check("manager: Undo on a swiped note", s==200 and _sam not in (req("/api/admin/today?fresh=1")[1].get("manager") or {}).get("cleared",[]), (s,r))
+req("/api/admin/manager-review", {"action":"undo"})
+# Swipe a Today card left: off today's list for everyone; Undo puts it back.
+_tt=req("/api/admin/today?fresh=1")[1].get("tasks",[])
+if _tt:
+    _id=_tt[0]["id"]
+    s,r,_=req("/api/admin/today", {"id":_id,"hide":True})
+    _h=req("/api/admin/today")[1]
+    check("today: swiping a card away hides it for today", s==200 and _id in r.get("hidden",[]) and _id in _h.get("hidden",[]), (s,r))
+    s,r,_=req("/api/admin/today", {"id":_id,"hide":False})
+    check("today: Undo puts the card back", s==200 and _id not in r.get("hidden",[]), (s,r))
 req("/api/admin/assistant", {"managerModel":"google/gemini-fail","fallbackModel":"anthropic/claude-sonnet-4.6"}, method="PUT")
 s,r,_=req("/api/admin/manager-review", {"action":"run"})
 _mf=req("/api/admin/today?fresh=1")[1].get("manager") or {}

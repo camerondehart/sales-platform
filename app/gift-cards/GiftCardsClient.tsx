@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { brand } from "@/lib/brand";
-import GiftCardArt from "@/app/components/GiftCardArt";
+import GiftCardArt, { GiftCardIdle, GiftCardPainting } from "@/app/components/GiftCardArt";
+import { DESIGN_LINE_MAX, DESIGN_PROMPT_MAX, type GiftDesign } from "@/lib/giftDesign";
 import {
   GIFT_AMOUNTS,
   GIFT_MAX,
@@ -15,7 +16,10 @@ import {
   type GiftOccasion,
 } from "@/lib/giftCardRules";
 
-export default function GiftCardsClient({ userName, bonus }: { userName: string; bonus: GiftBonusRule }) {
+/** The painting animation always plays at least this long, so a quick design doesn't flash. */
+const MIN_PAINT_MS = 1600;
+
+export default function GiftCardsClient({ userName, bonus, designer = false }: { userName: string; bonus: GiftBonusRule; designer?: boolean }) {
   const [occasion, setOccasion] = useState<GiftOccasion>("holidays");
   const [preset, setPreset] = useState<number | null>(50);
   const [custom, setCustom] = useState("");
@@ -25,6 +29,51 @@ export default function GiftCardsClient({ userName, bonus }: { userName: string;
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // "Other": the buyer describes it, the Concierge designs it.
+  const [idea, setIdea] = useState("");
+  const [words, setWords] = useState("");
+  const [design, setDesign] = useState<GiftDesign | null>(null);
+  const [painting, setPainting] = useState(false);
+  const [paintStep, setPaintStep] = useState(0);
+  const [paintKey, setPaintKey] = useState(0);
+  const [designError, setDesignError] = useState("");
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  useEffect(() => () => { if (timer.current) clearInterval(timer.current); }, []);
+  const isCustom = occasion === "custom";
+  // Their own words go on the card straight away, no new design needed.
+  const shown = design ? { ...design, line: words.trim() || design.line } : null;
+
+  async function makeDesign() {
+    if (idea.trim().length < 3) {
+      setDesignError("Tell us a little about the occasion first.");
+      return;
+    }
+    setDesignError("");
+    setPainting(true);
+    setPaintStep(0);
+    if (timer.current) clearInterval(timer.current);
+    timer.current = setInterval(() => setPaintStep((n) => n + 1), 1100);
+    const started = Date.now();
+    try {
+      const res = await fetch("/api/gift-cards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "design", prompt: idea, line: words }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.design) throw new Error(d.error || "We couldn't paint that one. Please try again.");
+      const wait = MIN_PAINT_MS - (Date.now() - started);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      setDesign(d.design);
+      if (!words.trim() && d.design.line && d.design.line !== "A gift for you") setWords(d.design.line);
+      setPaintKey((k) => k + 1);
+    } catch (err) {
+      setDesignError(err instanceof Error ? err.message : "Network error. Please try again.");
+    }
+    if (timer.current) clearInterval(timer.current);
+    setPainting(false);
+  }
+
   const [done, setDone] = useState<null | { ref: string; total: number; bonus: number; emailed: boolean; payLink: string }>(null);
 
   const customNum = custom.trim() ? Number(custom) : NaN;
@@ -39,13 +88,17 @@ export default function GiftCardsClient({ userName, bonus }: { userName: string;
       setError(`Choose an amount from ${giftMoney(GIFT_MIN)} to ${giftMoney(GIFT_MAX)}.`);
       return;
     }
+    if (isCustom && !shown) {
+      setError("Design your card first: describe it and press Design my card.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const res = await fetch("/api/gift-cards", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "buy", amount, occasion, toName, toEmail, fromName, note }),
+        body: JSON.stringify({ action: "buy", amount, occasion, toName, toEmail, fromName, note, ...(isCustom && shown ? { design: shown } : {}) }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "Something went wrong. Please try again.");
@@ -85,7 +138,13 @@ export default function GiftCardsClient({ userName, bonus }: { userName: string;
 
         <div className="gift-grid">
           <div className="gift-preview">
-            <GiftCardArt key={occasion} occasion={occasion} amount={amountOk ? amount : preset ?? 50} toName={toName.trim() || "someone special"} fromName={fromName.trim() || undefined} reveal />
+            {isCustom && painting ? (
+              <GiftCardPainting step={paintStep} />
+            ) : isCustom && !shown ? (
+              <GiftCardIdle />
+            ) : (
+              <GiftCardArt key={isCustom ? `custom-${paintKey}` : occasion} occasion={occasion} design={isCustom ? shown : undefined} paintIn={isCustom} amount={amountOk ? amount : preset ?? 50} toName={toName.trim() || "someone special"} fromName={fromName.trim() || undefined} reveal={!isCustom} />
+            )}
             {note.trim() && (
               <div className="gift-preview-note">
                 “{note.trim()}”
@@ -116,15 +175,46 @@ export default function GiftCardsClient({ userName, bonus }: { userName: string;
             <form className="gift-form" onSubmit={buy}>
               <div className="field">
                 <label>Occasion</label>
-                <div className="gift-occasions">
+                <div className={`gift-occasions${designer ? " has-other" : ""}`}>
                   {GIFT_OCCASIONS.map((o) => (
                     <button type="button" key={o.key} className={`gift-occasion${occasion === o.key ? " active" : ""}`} onClick={() => setOccasion(o.key)} aria-pressed={occasion === o.key}>
                       <GiftCardArt occasion={o.key} amount={amountOk ? amount : 50} size="small" tilt={false} />
                       <span>{o.label}</span>
                     </button>
                   ))}
+                  {designer && (
+                    <button type="button" className={`gift-occasion${isCustom ? " active" : ""}`} onClick={() => setOccasion("custom")} aria-pressed={isCustom}>
+                      {design ? (
+                        <GiftCardArt occasion="custom" design={shown} amount={amountOk ? amount : 50} size="small" tilt={false} />
+                      ) : (
+                        <div className="gc-stage">
+                          <div className="gc-card gc-small gc-other-tile" aria-hidden="true">
+                            <div className="gc-face"><div className="gc-line">✨</div></div>
+                          </div>
+                        </div>
+                      )}
+                      <span>Other</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {isCustom && (
+                <div className="field gift-design">
+                  <label htmlFor="gift-idea">Describe the occasion</label>
+                  <textarea id="gift-idea" rows={3} value={idea} maxLength={DESIGN_PROMPT_MAX} onChange={(e) => setIdea(e.target.value.slice(0, DESIGN_PROMPT_MAX))} placeholder="Dad's retirement: he loves fishing and dominoes. Put a little boat and a happy fish on it." />
+                  <div className="gift-design-hint" style={{ marginTop: "-0.2rem" }}>What it&apos;s for, and anything you&apos;d like on the card.</div>
+                  <label htmlFor="gift-words" style={{ marginBottom: 0 }}>Words on the card (optional)</label>
+                  <input id="gift-words" type="text" value={words} maxLength={DESIGN_LINE_MAX} onChange={(e) => setWords(e.target.value.slice(0, DESIGN_LINE_MAX))} placeholder="Happy trails, Sam" />
+                  <div className="gift-design-row">
+                    <button type="button" className="gift-design-btn" onClick={makeDesign} disabled={painting}>
+                      {painting ? "Painting…" : design ? "✨ Try another design" : "✨ Design my card"}
+                    </button>
+                    <span className="gift-design-hint">{design ? "Love it? Carry on below." : `Up to ${DESIGN_LINE_MAX} letters on the front. Leave it blank and we'll write something.`}</span>
+                  </div>
+                  {designError && <div className="gift-error">{designError}</div>}
+                </div>
+              )}
 
               <div className="field">
                 <label>Amount</label>
@@ -170,7 +260,7 @@ export default function GiftCardsClient({ userName, bonus }: { userName: string;
                 <div className="pay-item pay-total"><span>You pay</span><span>{amountOk ? giftMoney(amount) : "—"}</span></div>
               </div>
 
-              <button type="submit" className="submit" disabled={busy || !amountOk}>
+              <button type="submit" className="submit" disabled={busy || !amountOk || (isCustom && (!shown || painting))}>
                 {busy ? "Saving…" : `Continue to payment · ${amountOk ? giftMoney(amount) : ""}`}
               </button>
               {error && <div className="gift-error">{error}</div>}

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect } from "react";
 import type { Product } from "@/lib/storage";
-import { parsePrice, effectivePrice, onSale, promoLabel, asCash, PERCENT_OFF_CAP, CAP_NOTE } from "@/lib/pricing";
+import { parsePrice, effectivePrice, onSale, promoLabel, asCash, CAP_NOTE } from "@/lib/pricing";
 import { priceCart, nextBundleHint, type AppliedBundle, type Bundle } from "@/lib/bundles";
 import { ProductFlags, PriceTag, RestockNote } from "@/app/components/ProductPrice";
 import FormattedDescription from "@/app/components/FormattedDescription";
@@ -16,6 +16,7 @@ import SiteNav from "@/app/components/SiteNav";
 import NavIcon from "@/app/components/NavIcon";
 import { ambassadorRef } from "@/lib/ambassadorRef";
 import { PICKUP_ADDRESS, PICKUP_WHERE } from "@/lib/pickup";
+import CardPayButton from "@/app/components/CardPayButton";
 
 type CartItem = { productId: string; quantity: number };
 const CART_KEY = "fp_retail_cart_v1";
@@ -405,10 +406,8 @@ function RetailCheckout({
   // Cash-pickup-only sales apply to Local pickup + cash (the server prices the same way).
   const cash = isPickup && paymentMethod === "cash";
   const items = useMemo(() => (cash ? cartItems.map((i) => ({ ...i, product: asCash(i.product) })) : cartItems), [cartItems, cash]);
-  const pricedCart = useMemo(() => priceCart(items, bundles, null), [items, bundles]);
+  const base = useMemo(() => priceCart(items, bundles, null), [items, bundles]);
   const subtotal = items.reduce((n, i) => n + parsePrice(effectivePrice(i.product)) * i.quantity, 0);
-  const discount = pricedCart.discount;
-  const bundleLines: AppliedBundle[] = pricedCart.bundles;
   const cashSaves = useMemo(() => {
     if (!pickup || cash || !cartItems.some((i) => i.product.cashOnly)) return 0;
     const now = priceCart(cartItems, bundles, null);
@@ -430,14 +429,17 @@ function RetailCheckout({
   /** Cash at pickup: the amount to bring. */
   const [placedCash, setPlacedCash] = useState<number | null>(null);
   const [invoiceEmailed, setInvoiceEmailed] = useState(true);
+  /** Pay by card / Apple Pay right away (lib/cardPay.ts). */
+  const [cardToken, setCardToken] = useState("");
+  const [cardTotal, setCardTotal] = useState(0);
   const [error, setError] = useState("");
 
   // Discount code. Arriving through an ambassador's page fills in their code.
-  const hasBundle = bundleLines.length > 0;
   const [codeInput, setCodeInput] = useState("");
   const [codeChecking, setCodeChecking] = useState(false);
   const [codeError, setCodeError] = useState("");
-  const [applied, setApplied] = useState<null | { code: string; amount: number; fromAmbassador?: boolean; capped?: boolean }>(null);
+  // The code's rules; the cart works out what it saves (one best discount per item, lib/bundles.ts).
+  const [applied, setApplied] = useState<null | { code: string; type: "percentage" | "fixed"; value: number; fromAmbassador?: boolean }>(null);
   async function applyCode(raw = codeInput, fromAmbassador = false) {
     const code = raw.trim();
     if (!code) return;
@@ -447,10 +449,10 @@ function RetailCheckout({
       const res = await fetch("/api/retail/discount", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, subtotal: Math.max(0, subtotal - discount) }),
+        body: JSON.stringify({ code, subtotal: Math.max(0, base.subtotal - base.discount) }),
       });
       const data = await res.json().catch(() => ({}));
-      if (data.ok) setApplied({ code: data.code, amount: data.amount, fromAmbassador, capped: data.type === "percentage" && data.amount >= PERCENT_OFF_CAP });
+      if (data.ok) setApplied({ code: data.code, type: data.type === "fixed" ? "fixed" : "percentage", value: Number(data.value) || 0, fromAmbassador });
       else {
         setApplied(null);
         // An ambassador's code that no longer works stays quiet; one they typed says why.
@@ -463,21 +465,21 @@ function RetailCheckout({
   }
   useEffect(() => {
     const code = ambassadorRef()?.code;
-    if (code && !hasBundle) {
+    if (code) {
       setCodeInput(code);
       applyCode(code, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const codeSavings = hasBundle ? 0 : applied?.amount || 0;
-  // A code's amount depends on the prices: check it again when cash deals switch on or off.
-  const cashRef = useRef(cash);
-  useEffect(() => {
-    if (cashRef.current === cash) return;
-    cashRef.current = cash;
-    if (applied && cartItems.some((i) => i.product.cashOnly)) applyCode(applied.code, !!applied.fromAmbassador);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cash]);
+  // One best discount per item, the same as /api/retail/checkout: the code only
+  // counts where it beats the item's own sale, BOGO or bundle.
+  const pricedCart = useMemo(
+    () => (applied ? priceCart(items, bundles, null, undefined, { type: applied.type, value: applied.value }) : base),
+    [base, applied, items, bundles]
+  );
+  const discount = pricedCart.discount;
+  const bundleLines: AppliedBundle[] = pricedCart.bundles;
+  const codeSavings = pricedCart.codeSavings;
 
   const shippingCost = isPickup ? 0 : SHIPPING_FLAT;
   const total = Math.max(0, subtotal - discount - codeSavings) + shippingCost;
@@ -497,7 +499,7 @@ function RetailCheckout({
           shippingMethod: isPickup ? "pickup" : "ship",
           paymentMethod: cash ? "cash" : "invoice",
           ambassador: ambassadorRef(),
-          discountCode: codeSavings > 0 ? applied?.code : undefined,
+          discountCode: applied?.code,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -510,6 +512,8 @@ function RetailCheckout({
       onComplete();
       setInvoiceEmailed(data.emailed !== false);
       setPlacedCash(cash ? total : null);
+      setCardToken(typeof data.cardToken === "string" ? data.cardToken : "");
+      setCardTotal(Number(data.cardTotal) || total);
       setPlaced(true);
     } catch {
       setError("Network error. Please try again.");
@@ -533,6 +537,13 @@ function RetailCheckout({
                       ? " A confirmation with pickup details is on its way to your inbox, with a button to tap once you've collected it."
                       : " We couldn't email your confirmation just now — our team has been told and will send the pickup details shortly."}
                   </>
+                ) : cardToken ? (
+                  <>
+                    Pay now by card, Apple Pay or Google Pay below.{" "}
+                    {invoiceEmailed
+                      ? "Or use the invoice on its way to your inbox to pay with Venmo or Zelle."
+                      : "Or pay with Venmo or Zelle from the invoice we'll email you shortly."}
+                  </>
                 ) : invoiceEmailed ? (
                   <>
                     An invoice with payment instructions is on its way to your inbox.
@@ -545,6 +556,11 @@ function RetailCheckout({
                   </>
                 )}
               </div>
+              {cardToken && (
+                <div className="checkout-card-pay">
+                  <CardPayButton token={cardToken} total={cardTotal} />
+                </div>
+              )}
               <button className="submit" style={{ marginTop: "1.5rem" }} onClick={onClose}>
                 Back to the shop
               </button>
@@ -571,7 +587,7 @@ function RetailCheckout({
                 )}
                 {codeSavings > 0 && applied && (
                   <div className="pay-item pay-savings">
-                    <span>Code {applied.code}{applied.capped ? CAP_NOTE : ""}</span><span>−${codeSavings.toFixed(2)}</span>
+                    <span>Code {applied.code}{pricedCart.codeCapped ? CAP_NOTE : ""}</span><span>−${codeSavings.toFixed(2)}</span>
                   </div>
                 )}
                 <div className="pay-item"><span>{isPickup ? "Local pickup" : "Shipping"}</span><span>{isPickup ? "Free" : `$${SHIPPING_FLAT.toFixed(2)}`}</span></div>
@@ -580,11 +596,13 @@ function RetailCheckout({
 
               <div className="field" style={{ marginBottom: "1.1rem" }}>
                 <label>Discount code (optional)</label>
-                {hasBundle ? (
-                  <div className="field-hint" style={{ margin: 0 }}>Your bundle savings are applied. Discount codes can&apos;t be combined with a bundle.</div>
-                ) : applied ? (
+                {applied ? (
                   <div className="code-applied">
-                    <span>✓ <strong>{applied.code}</strong> applied, saving ${applied.amount.toFixed(2)}{applied.capped ? CAP_NOTE : ""}</span>
+                    {codeSavings > 0 ? (
+                      <span>✓ <strong>{applied.code}</strong> applied, saving ${codeSavings.toFixed(2)}{pricedCart.codeCapped ? CAP_NOTE : ""}</span>
+                    ) : (
+                      <span><strong>{applied.code}</strong> isn&apos;t needed: your cart&apos;s own deals already save you more. Discounts don&apos;t combine, so you always get the best one.</span>
+                    )}
                     <button type="button" onClick={() => { setApplied(null); setCodeInput(""); }}>Remove</button>
                   </div>
                 ) : (

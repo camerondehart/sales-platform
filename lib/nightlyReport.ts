@@ -16,6 +16,7 @@ import { themeArt } from "./emailArt";
 import { addDays, pacificDay, pacificMidnight, lastNDaysStart } from "./periods";
 import { escapeHtml } from "./invoiceEmail";
 import { brand } from "./brand";
+import type { ManagerItem } from "./assistant/managerPlain";
 
 /**
  * The nightly report email: everything the old report had,
@@ -49,7 +50,7 @@ export type ReportExtras = {
   todo: { paymentsToSort: number | null; openHandoffs: number | null; retailWaiting: number | null; restocking: string[] | null };
   events: Array<{ title: string; date: number; going: number; capacity: number; waitlist: number }> | null;
   /** Today's site manager review (lib/assistant/managerReview.ts), when it ran in the last 18 hours. */
-  managerTake?: { headline: string; wins: string[]; concerns: string[]; missed: string[]; insights: string[]; actions: string[] } | null;
+  managerTake?: { headline: string; wins: ManagerItem[]; concerns: ManagerItem[]; missed: ManagerItem[]; insights: ManagerItem[]; actions: string[] } | null;
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -264,7 +265,11 @@ export async function reportExtras(siteUrl: string, now = Date.now()): Promise<R
     const { latestReview } = await import("./assistant/managerReview");
     const r = await latestReview();
     if (!r?.ok || now - r.at > 18 * 3_600_000) return null;
-    return { headline: r.headline || "", wins: r.wins || [], concerns: r.concerns || [], missed: r.missed || [], insights: r.insights || [], actions: (r.actions || []).map((a) => a.title) };
+    const { itemsOf } = await import("./assistant/managerPlain");
+    // Notes staff swiped away on the Today panel stay out of the email too.
+    const off = new Set((r.cleared || []).map((c) => c.text));
+    const items = (v: Parameters<typeof itemsOf>[0]) => itemsOf(v).filter((x) => !off.has(x.text));
+    return { headline: r.headline || "", wins: items(r.wins), concerns: items(r.concerns), missed: items(r.missed), insights: items(r.insights), actions: (r.actions || []).map((a) => a.title) };
   });
 
   return {
@@ -596,7 +601,7 @@ export function buildReportHtml(i: Insights, x: ReportExtras, attachments: strin
       </ul>
     </div>
 
-    ${x.managerTake ? heading("Manager&rsquo;s take", 28) + `<div class="note" style="background:${soft};border-left:4px solid ${accent};padding:14px 16px 14px 14px;border-radius:0 10px 10px 0;font-size:14px;line-height:1.6;">${x.managerTake.headline ? `<p style="margin:0 0 8px;"><strong>${escapeHtml(x.managerTake.headline)}</strong></p>` : ""}${([["Going well", x.managerTake.wins], ["Needs attention", x.managerTake.concerns], ["May have been missed", x.managerTake.missed], ["Insights", x.managerTake.insights], ["Suggested (in the Today panel)", x.managerTake.actions]] as Array<[string, string[]]>).filter(([, l]) => l.length).map(([label, l]) => `<div style="margin:8px 0 2px;font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:${kicker};font-weight:700;">${label}</div><ul style="margin:0;padding-left:18px;">${l.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>`).join("")}</div>` : ""}
+    ${x.managerTake ? heading("Manager&rsquo;s take", 28) + `<div class="note" style="background:${soft};border-left:4px solid ${accent};padding:14px 16px 14px 14px;border-radius:0 10px 10px 0;font-size:14px;line-height:1.6;">${x.managerTake.headline ? `<p style="margin:0 0 8px;"><strong>${escapeHtml(x.managerTake.headline)}</strong></p>` : ""}${([["Going well", x.managerTake.wins], ["Needs attention", x.managerTake.concerns], ["May have been missed", x.managerTake.missed], ["Insights", x.managerTake.insights], ["Suggested (in the Today panel)", x.managerTake.actions.map((t) => ({ text: t }))]] as Array<[string, ManagerItem[]]>).filter(([, l]) => l.length).map(([label, l]) => `<div style="margin:8px 0 2px;font-size:11px;letter-spacing:0.12em;text-transform:uppercase;color:${kicker};font-weight:700;">${label}</div><ul style="margin:0;padding-left:18px;">${l.map((t) => `<li style="margin:0 0 4px;">${escapeHtml(t.text)}${t.todo ? `<br><strong>What to do:</strong> ${escapeHtml(t.todo)}` : ""}</li>`).join("")}</ul>`).join("")}</div>` : ""}
 
     ${x.yesterdayOrders ? heading(`Orders placed yesterday &middot; ${x.yesterdayOrders.length}`) + (yRows.length ? table(["Customer", "Status", "Total"], yRows) + (x.yesterdayOrders.length > 12 ? `<p class="muted" style="margin:8px 0 0;font-size:12px;color:${MUTED};">…and ${x.yesterdayOrders.length - 12} more in the orders.csv attached.</p>` : "") : `<p class="muted" style="margin:0;color:${MUTED};font-size:14px;">No new orders yesterday.</p>`) : ""}
 

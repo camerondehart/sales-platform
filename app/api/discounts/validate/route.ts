@@ -40,6 +40,9 @@ export async function POST(req: Request) {
     value: result.discount.value,
     amount: result.amount,
     // Set when a percentage code hit the limit ($100, or this member's own limit).
-    ...(result.capped ? { capped: true, cap: result.cap } : {}),
+    ...(result.capped ? { capped: true } : {}),
+    // The most a percentage code takes off for this member: the cart works out the
+    // real saving, one best discount per item (lib/bundles.ts).
+    ...(result.discount.type === "percentage" ? { cap: memberCodeCap(user) } : {}),
   });
 }

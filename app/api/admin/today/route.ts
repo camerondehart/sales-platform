@@ -8,7 +8,7 @@ import { isEnabled } from "@/lib/flags";
 import { type Priority, type Suggestion } from "@/lib/siteManager";
 import { todaySuggestions } from "@/lib/todayBulletin";
 import { singleton } from "@/lib/assistant/singleton";
-import { doneToday, setDone } from "@/lib/todayDone";
+import { doneToday, hiddenToday, setDone, setHidden } from "@/lib/todayDone";
 import { audited } from "@/lib/audit";
 import { notesForToday } from "@/lib/assistant/learnedNotes";
 import { actionFor } from "@/lib/todayActions";
@@ -37,8 +37,8 @@ export async function GET(req: Request) {
   if (!(await isAdmin())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   const fresh = new URL(req.url).searchParams.get("fresh") === "1";
   // Ticks are always read fresh (they're shared across devices); the list itself is cached 60 s.
-  const done = await doneToday().catch(() => [] as string[]);
-  if (!fresh && CACHE.body && Date.now() - CACHE.at < 60_000) return NextResponse.json({ ...(CACHE.body as object), done }, { headers: { "Cache-Control": "no-store" } });
+  const [done, hidden] = await Promise.all([doneToday().catch(() => [] as string[]), hiddenToday().catch(() => [] as string[])]);
+  if (!fresh && CACHE.body && Date.now() - CACHE.at < 60_000) return NextResponse.json({ ...(CACHE.body as object), done, hidden }, { headers: { "Cache-Control": "no-store" } });
   try {
     const [config, status, actionsOn] = await Promise.all([getAssistantConfig(), assistantStatus(req), isEnabled("ai_admin_actions")]);
     const out = (await runTool("daily_tasks", "{}", {
@@ -107,23 +107,28 @@ export async function GET(req: Request) {
     const mrOn = await isEnabled("manager_review").catch(() => false);
     const mr = mrOn ? await latestReview().catch(() => null) : null;
     const managerTake = !mrOn ? undefined : mr
-      ? { at: mr.at, ok: mr.ok, error: mr.error, model: mr.model, wanted: mr.wanted, primaryError: mr.primaryError, headline: mr.headline, wins: mr.wins, concerns: mr.concerns, insights: mr.insights, missed: mr.missed, actions: conciergeReady ? mr.actions : [], tweaks: mr.tweaks, undone: !!mr.undone, today: mr.day === pacificDay(), logEntries: mr.logEntries, briefed: mr.briefed }
+      ? { at: mr.at, ok: mr.ok, error: mr.error, model: mr.model, wanted: mr.wanted, primaryError: mr.primaryError, headline: mr.headline, wins: mr.wins, concerns: mr.concerns, insights: mr.insights, missed: mr.missed, actions: conciergeReady ? mr.actions : [], tweaks: mr.tweaks, undone: !!mr.undone, today: mr.day === pacificDay(), logEntries: mr.logEntries, briefed: mr.briefed, cleared: (mr.cleared || []).map((c) => c.text) }
       : null;
     const body = { asOf: out.as_of || "", allClear: tasks.length === 0, tasks, conciergeReady, manager: managerTake };
     Object.assign(CACHE, { at: Date.now(), body });
-    return NextResponse.json({ ...body, done }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ...body, done, hidden }, { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     console.error("[today] failed", err);
     return NextResponse.json({ error: "Couldn't load today's list. It'll try again in a moment." }, { status: 503 });
   }
 }
 
-/** Tick / untick an item for today — shared by every staff member and device. */
+/** Tick / untick (or swipe away) an item for today — shared by every staff member and device. */
 async function POST_handler(req: Request) {
   if (!(await isAdmin())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  const body = (await req.json().catch(() => ({}))) as { id?: unknown; done?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { id?: unknown; done?: unknown; hide?: unknown };
   const id = typeof body.id === "string" ? body.id.slice(0, 120) : "";
   if (!id) return NextResponse.json({ error: "Which item?" }, { status: 400 });
+  // Swiped away (Delete): off today's list for everyone until tomorrow; hide:false is Undo.
+  if (typeof body.hide === "boolean") {
+    const hidden = await setHidden(id, body.hide);
+    return NextResponse.json({ ok: true, hidden });
+  }
   const done = await setDone(id, body.done !== false);
   return NextResponse.json({ ok: true, done });
 }
