@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { audited, auditDetail } from "@/lib/audit";
 import { currentEnv, FLAG_KEYS, FLAGS, getFlags, setFlag, type FlagKey } from "@/lib/flags";
+import { activeProfileName, startingValue } from "@/lib/flagProfiles";
 import { startVersionedProducts, stopVersionedProducts } from "@/lib/storage";
 import { startVersionedDiscounts, stopVersionedDiscounts } from "@/lib/discounts";
 
@@ -15,11 +16,12 @@ export async function GET() {
   return NextResponse.json(
     {
       env,
+      profile: activeProfileName() || null,
       flags: FLAG_KEYS.map((key) => ({
         key,
         ...FLAGS[key],
         on: values[key],
-        default: FLAGS[key].defaults[env],
+        default: startingValue(key, env, FLAGS[key].defaults),
       })),
     },
     { headers: { "Cache-Control": "no-store" } }

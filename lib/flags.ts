@@ -1,6 +1,7 @@
 import path from "path";
 import { VersionedStore } from "./versionedStore";
 import { singleton } from "./assistant/singleton";
+import { startingValue } from "./flagProfiles";
 
 /**
  * Feature flags — switch features on and off without a redeploy.
@@ -374,7 +375,7 @@ function resolve(rows: Row[], env: Env, sharedRows: Row[] = []): Record<FlagKey,
     const row = (FLAGS[k].shared ? sharedRows : rows).find((r) => r.id === k);
     // Unbuilt features stay off whatever is stored, so a stray toggle can't
     // switch on something that doesn't exist yet.
-    out[k] = FLAGS[k].built ? (row ? !!row.on : FLAGS[k].defaults[env]) : false;
+    out[k] = FLAGS[k].built ? (row ? !!row.on : startingValue(k, env, FLAGS[k].defaults)) : false;
   }
   return out;
 }
