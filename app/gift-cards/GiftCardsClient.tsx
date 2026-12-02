@@ -19,7 +19,11 @@ import {
 /** The painting animation always plays at least this long, so a quick design doesn't flash. */
 const MIN_PAINT_MS = 1600;
 
-export default function GiftCardsClient({ userName, bonus, designer = false }: { userName: string; bonus: GiftBonusRule; designer?: boolean }) {
+/**
+ * `guest`: a public visitor (not a signed-in member) buying from the public shop
+ * They add their own name + email; no bonus, no custom designs.
+ */
+export default function GiftCardsClient({ userName, bonus, designer = false, guest = false }: { userName: string; bonus: GiftBonusRule; designer?: boolean; guest?: boolean }) {
   const [occasion, setOccasion] = useState<GiftOccasion>("holidays");
   const [preset, setPreset] = useState<number | null>(50);
   const [custom, setCustom] = useState("");
@@ -27,6 +31,7 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
   const [toEmail, setToEmail] = useState("");
   const [fromName, setFromName] = useState(userName.split(" ")[0] || userName);
   const [note, setNote] = useState("");
+  const [buyerEmail, setBuyerEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // "Other": the buyer describes it, the Concierge designs it.
@@ -98,7 +103,7 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
       const res = await fetch("/api/gift-cards", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "buy", amount, occasion, toName, toEmail, fromName, note, ...(isCustom && shown ? { design: shown } : {}) }),
+        body: JSON.stringify({ action: "buy", amount, occasion, toName, toEmail, fromName, note, ...(guest ? { buyerEmail } : {}), ...(isCustom && shown ? { design: shown } : {}) }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "Something went wrong. Please try again.");
@@ -110,10 +115,11 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
     setBusy(false);
   }
 
+  const shopHref = guest ? "/retail" : "/gallery";
   return (
     <div className="shell">
       <header className="masthead gallery-masthead">
-        <a className="masthead-brand" href="/gallery" aria-label={`${brand.members} home`}>
+        <a className="masthead-brand" href={shopHref} aria-label={guest ? "Back to the shop" : `${brand.members} home`}>
           <div className="logo-mark floaty" aria-hidden="true">
             <span></span><span></span><span></span><span></span>
           </div>
@@ -121,7 +127,7 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
         </a>
         <div className="masthead-meta">
           <nav className="masthead-nav" aria-label="Other pages">
-            <a href="/gallery" className="nav-pill"><em>← Back to the shop</em></a>
+            <a href={shopHref} className="nav-pill"><em>← Back to the shop</em></a>
           </nav>
         </div>
       </header>
@@ -148,7 +154,7 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
             {note.trim() && (
               <div className="gift-preview-note">
                 “{note.trim()}”
-                <small>— {fromName.trim() || userName}</small>
+                <small>— {fromName.trim() || userName || "you"}</small>
               </div>
             )}
           </div>
@@ -158,7 +164,9 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
               <h2>Almost there 🌿</h2>
               <p>
                 Your {giftMoney(done.total)} card for {toName.trim()} is saved (Ref {done.ref}).{" "}
-                {done.emailed ? "We've emailed you how to pay with Venmo or Zelle." : "We'll email you how to pay with Venmo or Zelle shortly."}
+                {guest
+                  ? done.emailed ? "We've emailed you how to pay." : "We'll email you how to pay shortly."
+                  : done.emailed ? "We've emailed you how to pay with Venmo or Zelle." : "We'll email you how to pay with Venmo or Zelle shortly."}
               </p>
               <p>
                 As soon as we&apos;ve confirmed your payment, the card goes to {toName.trim()} by email and into their account
@@ -245,7 +253,14 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
 
               <div className="field">
                 <label>From</label>
-                <input type="text" value={fromName} onChange={(e) => setFromName(e.target.value)} maxLength={60} placeholder="Your name" />
+                {guest ? (
+                  <div className="gift-two">
+                    <input type="text" value={fromName} onChange={(e) => setFromName(e.target.value)} maxLength={60} placeholder="Your name" required />
+                    <input type="email" value={buyerEmail} onChange={(e) => setBuyerEmail(e.target.value)} maxLength={200} placeholder="Your email (for the receipt)" required />
+                  </div>
+                ) : (
+                  <input type="text" value={fromName} onChange={(e) => setFromName(e.target.value)} maxLength={60} placeholder="Your name" />
+                )}
               </div>
 
               <div className="field">
@@ -265,8 +280,9 @@ export default function GiftCardsClient({ userName, bonus, designer = false }: {
               </button>
               {error && <div className="gift-error">{error}</div>}
               <p className="gift-small-print">
-                You&apos;ll pay by Venmo or Zelle, like any order. The card is sent once we&apos;ve confirmed your payment
-                {extra > 0 ? ", and your bonus credit is added to your account at the same time" : ""}. Gift cards never expire and are spent in {brand.members}&apos;s members&apos; shop.
+                {guest ? "You'll get a link to pay, like any order." : "You'll pay by Venmo or Zelle, like any order."} The card is sent once we&apos;ve confirmed your payment
+                {extra > 0 ? ", and your bonus credit is added to your account at the same time" : ""}. Gift cards never expire and are spent in {brand.members}&apos;s members&apos; shop
+                {guest ? "; the card's page lets them sign in or request membership." : "."}
               </p>
             </form>
           )}

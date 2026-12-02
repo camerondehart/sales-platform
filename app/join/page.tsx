@@ -1,4 +1,5 @@
 import Scene from "@/app/components/Scene";
+import { giftTileOn } from "@/lib/giftTile";
 import ScrollHint from "@/app/components/ScrollHint";
 import { AskAssistantLink } from "@/app/components/assistant/AskAssistant";
 import RetailClient from "@/app/retail/RetailClient";
@@ -89,7 +90,7 @@ export default async function JoinPage({ searchParams }: { searchParams: { event
             </div>
           </div>
 
-          <RetailClient products={shopProducts} embedded pickup={await isEnabled("cash_pickup").catch(() => false)} />
+          <RetailClient products={shopProducts} embedded pickup={await isEnabled("cash_pickup").catch(() => false)} giftTile={await giftTileOn()} />
 
           <footer className="footnotes">
             <div className="footnotes-ornament" aria-hidden="true">

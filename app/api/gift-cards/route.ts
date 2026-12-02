@@ -76,9 +76,23 @@ export async function POST(req: Request) {
     const limited = tooMany(req, "gift-cards", { max: 20, minutes: 10 });
     if (limited) return limited;
   }
-  const user = await getApprovedVisitor();
-  if (!user) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  const member = await getApprovedVisitor();
+  // Public visitors may buy a card; everything else needs a member.
+  if (!member && body?.action !== "buy") return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   if (!(await isEnabled("gift_cards").catch(() => false))) return NextResponse.json({ error: "Gift cards aren't available right now." }, { status: 403 });
+  let user = member;
+  if (!user) {
+    // Same limit as the public checkout form.
+    const slow = tooMany(req, "gift-cards-public", { max: 8, minutes: 10 });
+    if (slow) return slow;
+    const name = String(body.fromName || "").trim().slice(0, 60);
+    const email = String(body.buyerEmail || "").trim().toLowerCase().slice(0, 200);
+    if (!name) return NextResponse.json({ error: "Add your name so they know who it's from." }, { status: 400 });
+    if (!EMAIL_RE.test(email)) return NextResponse.json({ error: "Add your email so we can send you how to pay." }, { status: 400 });
+    // Like a public-shop order: not tied to a member account (no bonus credit, no designs).
+    user = { id: `guest_${email}`, name, email } as NonNullable<typeof member>;
+  }
+  const guest = !member;
 
   if (body.action === "claim") {
     const r = await claimByCode(user, String(body.code || ""));
@@ -141,6 +155,7 @@ export async function POST(req: Request) {
   // (the browser could send anything). No design, or the switch off = refused.
   let design: ReturnType<typeof cleanDesign> = null;
   if (occasion === "custom") {
+    if (guest) return NextResponse.json({ error: "Pick one of the cards shown." }, { status: 400 });
     if (!(await isEnabled("gift_card_designer").catch(() => false))) return NextResponse.json({ error: "Custom designs aren't available right now. Pick one of the other cards." }, { status: 403 });
     design = cleanDesign(body.design, { line: body.design?.line });
     if (!design) return NextResponse.json({ error: "Design your card first (press Design my card)." }, { status: 400 });
@@ -148,9 +163,10 @@ export async function POST(req: Request) {
     if (!checkCardText(design.line, design.title, design.prompt).ok) return NextResponse.json({ declined: true, error: DECLINE_MESSAGE }, { status: 422 });
   }
 
-  const bonus = giftBonusFor(amount, await bonusRule());
+  // Bonus credit lands in the buyer's member account, so public buyers get none.
+  const bonus = guest ? 0 : giftBonusFor(amount, await bonusRule());
   const label = occasion === "custom" ? "Custom" : GIFT_OCCASIONS.find((o) => o.key === occasion)?.label || "Gift";
-  const visitor = await getVisitor().catch(() => null);
+  const visitor = guest ? null : await getVisitor().catch(() => null);
 
   // A normal order carries the payment: pay link, invoice, reminders, Venmo/Zelle matching.
   const order = await addOrder({
@@ -165,13 +181,13 @@ export async function POST(req: Request) {
     isInquiry: false,
     status: "pending",
     paymentMethod: "invoice",
-    source: "member",
+    source: guest ? "retail" : "member",
     giftCardOrder: true,
     ...(visitor?.as ? { placedBy: visitor.as } : {}),
   });
 
   try {
-    await addAwaitingCard({ amount, occasion, toName, toEmail, fromName, fromEmail: user.email, fromUserId: user.id, buyerName: user.name, note, ...(design ? { design } : {}), orderId: order.id, bonus: bonus > 0 ? bonus : undefined });
+    await addAwaitingCard({ amount, occasion, toName, toEmail, fromName, fromEmail: user.email, fromUserId: guest ? "" : user.id, buyerName: user.name, note, ...(design ? { design } : {}), orderId: order.id, bonus: bonus > 0 ? bonus : undefined });
   } catch (err) {
     console.error("[gift cards] couldn't save the card", err);
     await updateOrder(order.id, { status: "cancelled" }).catch(() => {});
@@ -201,7 +217,7 @@ export async function POST(req: Request) {
           from,
           to: adminEmail,
           reply_to: user.email,
-          subject: `${emailed ? "" : "⚠ Customer email NOT sent — "}New gift card from ${user.name} — ${giftMoney(amount)}`,
+          subject: `${emailed ? "" : "⚠ Customer email NOT sent — "}New gift card from ${user.name}${guest ? " (public shop)" : ""} — ${giftMoney(amount)}`,
           html: `<p><strong>${escapeHtml(user.name)}</strong> (${escapeHtml(user.email)}) ordered a <strong>${giftMoney(amount)} ${escapeHtml(label)} gift card</strong> for ${escapeHtml(toName)} (${escapeHtml(toEmail)}). Ref <strong>${ref}</strong>.</p><p>The card is sent automatically once the payment is confirmed: match the Venmo/Zelle payment, or mark the order Paid or Completed.${bonus > 0 ? ` The buyer then gets ${giftMoney(bonus)} bonus credit.` : ""}</p><p><a href="${site}/admin?order=${order.id}">Open this order in admin</a></p>`,
         });
       } catch (err) {

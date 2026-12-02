@@ -41,9 +41,15 @@ s,r=req("/api/admin/settings", {"partial":True,"giftCardTile":True})
 check("gift card box setting saves", s==200 and r["settings"].get("giftCardTile") is True, (s,r))
 s,html=req("/gallery", cookie=MIA, raw=True)
 check("ticked: shop grid shows a Gift card box from $10 that opens the Gift cards page", 'card card-gift' in html and re.search(r"From (<!-- -->)?\$10", html) is not None and re.search(r'class="card-add" href="/gift-cards"', html) is not None, s)
+# Public shop too: same checkbox puts the box on /retail and the home page shop
+for pg in ("/retail", "/"):
+    s,html=req(pg, cookie=None, raw=True)
+    check(f"ticked: public shop {pg} shows the Gift card box too", s==200 and 'card card-gift' in html and re.search(r'class="card-add" href="/gift-cards"', html) is not None, s)
 s,r=req("/api/admin/settings", {"partial":True,"giftCardTile":False})
 s,html=req("/gallery", cookie=MIA, raw=True)
 check("unticked: the box is gone again", s==200 and "card-gift" not in html, s)
+s,html=req("/retail", cookie=None, raw=True)
+check("unticked: public shop box gone too", s==200 and "card-gift" not in html, s)
 
 # ---- validation
 s,r=req("/api/gift-cards", {"action":"buy","amount":5,"occasion":"birthday","toName":"Rob","toEmail":"rob@example.com"}, cookie=MIA)
@@ -379,12 +385,53 @@ req("/api/admin/flags", {"key":"gift_card_designer","on":True})
 codes=[req("/api/gift-cards", {"action":"design","prompt":"A sunny lemon grove"}, cookie=MIA)[0] for _ in range(8)]
 check("designs are rate-limited per member", 429 in codes and codes[0]==200, codes)
 
+# ---- public visitors can buy: own name + email, no bonus, no custom designs
+def greq(path, body=None, raw=False):
+    data=json.dumps(body).encode() if body is not None else None
+    r=urllib.request.Request(BASE+path, data=data, method="POST" if data is not None else "GET")
+    r.add_header("content-type","application/json"); r.add_header("x-forwarded-for","203.0.113.77")
+    try:
+        with urllib.request.urlopen(r, timeout=90) as resp:
+            b=resp.read(); return resp.status, (b.decode() if raw else json.loads(b or b"{}"))
+    except urllib.error.HTTPError as e:
+        b=e.read()
+        try: return e.code, (b.decode() if raw else json.loads(b or b"{}"))
+        except Exception: return e.code, {}
+s,html=greq("/gift-cards", raw=True)
+check("public gift cards page: renders for a visitor with their own email field, no bonus, no Other", s==200 and "Give a little Northwind" in html and "Your email (for the receipt)" in html and "for yourself with every" not in html and "has-other" not in html and 'href="/retail"' in html, s)
+s,r=greq("/api/gift-cards", {"action":"buy","amount":50,"occasion":"birthday","toName":"Lou","toEmail":"lou@example.com","fromName":"Pat"})
+check("public buy: needs the buyer's email", s==400, (s,r))
+s,r=greq("/api/gift-cards", {"action":"buy","amount":50,"occasion":"custom","toName":"Lou","toEmail":"lou@example.com","fromName":"Pat","buyerEmail":"pat@example.com","design":{"line":"Hi"}})
+check("public buy: no custom designs", s==400, (s,r))
+s,r=greq("/api/gift-cards", {"action":"claim","code":"GIFT-AAAA-AAAA"})
+check("public visitor: claim still members only", s==401, s)
+before=len(mail())
+s,r=greq("/api/gift-cards", {"action":"buy","amount":100,"occasion":"thank-you","toName":"Lou","toEmail":"lou@example.com","fromName":"Pat","buyerEmail":"Pat@Example.com"})
+goid=r.get("orderId")
+check("public buy: order saved, no bonus", s==200 and goid and r.get("bonus")==0 and r.get("total")==100 and r.get("payLink","").startswith("/pay/"), (s,r))
+go=order(goid)
+check("public gift card order: public-shop guest order, pending", go["status"]=="pending" and go.get("giftCardOrder") is True and go.get("source")=="retail" and go["userEmail"]=="pat@example.com" and go["userId"]=="guest_pat@example.com", go)
+gc=[c for c in cards() if c["orderId"]==goid]
+check("public card saved awaiting payment, not tied to a member", len(gc)==1 and gc[0]["state"]=="awaiting" and gc[0]["fromUserId"]=="" and not gc[0].get("bonus"), gc)
+new=mail()[before:]
+check("public buyer gets the how-to-pay email; team told it's from the public shop", any(m["to"]=="pat@example.com" and "how to pay" in m["subject"] for m in new) and any(m["to"]=="team@example.com" and "(public shop)" in m["subject"] for m in new), [(m["to"],m["subject"]) for m in new])
+req("/api/admin/flags", {"key":"card_payments","on":True})
+s,r=greq("/api/pay/card", {"token":go["paymentToken"]})
+check("public gift card order can be paid by card", s==200 and r.get("url","").startswith("https://checkout.stripe.com/"), (s,r))
+req("/api/admin/flags", {"key":"card_payments","on":False})
+s,r=req("/api/admin/orders", {"id":goid,"status":"completed"}, method="PATCH")
+gc=[c for c in cards() if c["orderId"]==goid]
+check("staff confirm: public card delivered, no bonus card made", s==200 and any(c["kind"]=="gift" and c["state"]=="active" for c in gc) and not any(c["kind"]=="bonus" for c in gc), gc)
+check("recipient emailed their card", any(m["to"]=="lou@example.com" for m in mail()[before:]), [m["to"] for m in mail()[before:]])
+
 # ---- switch off: page and checkout hide it
 req("/api/admin/flags", {"key":"gift_cards","on":False})
 s,r=req("/api/gift-cards", {"action":"buy","amount":50,"occasion":"birthday","toName":"R","toEmail":"r@example.com"}, cookie=MIA)
 check("switch off: can't buy", s==403, (s,r))
 s,html=req("/gallery", cookie=MIA, raw=True)
 check("switch off: no Gift cards link", 'href="/gift-cards"' not in html, s)
+s,r=greq("/api/gift-cards", {"action":"buy","amount":50,"occasion":"birthday","toName":"R","toEmail":"r@example.com","fromName":"Pat","buyerEmail":"pat@example.com"})
+check("switch off: public visitor can't buy either", s==403, (s,r))
 s,r=req("/api/checkout", {"items":[{"productId":"p_mem","quantity":1}],"shippingMethod":"pickup"}, cookie=ROB)
 check("switch off: balance not used at checkout", s==200 and not order(r["orderId"]).get("giftCardApplied"), r)
 req("/api/admin/flags", {"key":"gift_cards","on":True})

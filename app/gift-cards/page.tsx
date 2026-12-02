@@ -14,12 +14,21 @@ export const metadata = {
 
 export const dynamic = "force-dynamic";
 
-// Members-only, like the shop the cards are spent in.
+// Members buy here, and public visitors too: the public
+// shop's Gift card box opens this page. Visitors give their own name and email,
+// get no bonus credit (it lives in a member account) and no custom designs.
 export default async function GiftCardsPage() {
+  if (!(await isEnabled("gift_cards").catch(() => false))) redirect("/retail");
   const user = await getApprovedVisitor();
-  if (!user) redirect("/?next=/gift-cards");
-  if (!(await isEnabled("gift_cards").catch(() => false))) redirect("/gallery");
   const s = await getSettings();
+  if (!user) {
+    return (
+      <>
+        <Scene variant="soft" />
+        <GiftCardsClient userName="" bonus={{ ...DEFAULT_GIFT_BONUS, enabled: false }} guest />
+      </>
+    );
+  }
   const designer = await isEnabled("gift_card_designer").catch(() => false);
   const bonus = {
     enabled: s.giftBonusEnabled ?? DEFAULT_GIFT_BONUS.enabled,

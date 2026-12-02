@@ -122,7 +122,7 @@ export default async function TermsPage() {
 
           {gifts && (
             <p>
-              <strong>Gift cards.</strong> Members can buy gift cards on the site and pay for them like any order. A card is sent
+              <strong>Gift cards.</strong> Members and public shop visitors can buy gift cards on the site and pay for them like any order (bonus credit is for members only). A card is sent
               to the recipient by email, and added to their account, once we&rsquo;ve confirmed the payment. Gift cards don&rsquo;t
               expire, are spent in {brand.members}&rsquo;s members&rsquo; shop (the balance comes off automatically at checkout,
               including shipping), and can&rsquo;t be exchanged for cash except where the law requires it{brand.legal.state === "California" ? " (in California, a balance under $10 can be cashed out on request)" : ""}. Treat

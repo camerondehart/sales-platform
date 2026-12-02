@@ -17,6 +17,8 @@ import NavIcon from "@/app/components/NavIcon";
 import { ambassadorRef } from "@/lib/ambassadorRef";
 import { PICKUP_ADDRESS, PICKUP_WHERE } from "@/lib/pickup";
 import CardPayButton from "@/app/components/CardPayButton";
+import GiftCardArt from "@/app/components/GiftCardArt";
+import { giftMoney, GIFT_MIN } from "@/lib/giftCardRules";
 
 type CartItem = { productId: string; quantity: number };
 const CART_KEY = "fp_retail_cart_v1";
@@ -42,8 +44,11 @@ export default function RetailClient({
   memberPicks,
   signInNext,
   ambassadorId,
+  giftTile = false,
 }: {
   products: Product[];
+  /** Products tab "Show gift cards in the shop" (settings giftCardTile + gift_cards switch): a Gift card box at the end of the grid. */
+  giftTile?: boolean;
   embedded?: boolean;
   /** Store locator switch is on: show "Find us in stores" in the top nav. */
   stores?: boolean;
@@ -240,6 +245,28 @@ export default function RetailClient({
                 </button>
               </article>
               )
+            )}
+            {giftTile && !featuredIds && (
+              <article
+                className="card card-gift fade-rise"
+                style={{ animationDelay: `${Math.min(tiles.length * 60, 480)}ms` }}
+                onClick={() => { window.location.href = "/gift-cards"; }}
+              >
+                <div className="card-image card-gift-art" aria-hidden="true">
+                  <div className="card-gift-back"><GiftCardArt occasion="holidays" amount={100} size="small" tilt={false} /></div>
+                  <div className="card-gift-front"><GiftCardArt occasion="just-because" amount={50} size="small" tilt={false} /></div>
+                </div>
+                <div className="card-meta">
+                  <div>
+                    <div className="card-name">Gift card</div>
+                    <div className="card-category">Gift cards</div>
+                  </div>
+                  <div className="card-price"><span className="price-now">From {giftMoney(GIFT_MIN)}</span></div>
+                </div>
+                <a className="card-add" href="/gift-cards" onClick={(e) => e.stopPropagation()}>
+                  Send a gift card
+                </a>
+              </article>
             )}
           </div>
           </>

@@ -3483,8 +3483,8 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
         <label className="catalog-gift-tile">
           <input type="checkbox" checked={giftTile} onChange={(e) => void saveGiftTile(e.target.checked)} />
           <span>
-            Show gift cards in the shop as a product box
-            <small>Adds a Gift card box at the end of the members&rsquo; shop that opens the Gift cards page. Needs the Gift cards switch on.</small>
+            Show gift cards in both shops as a product box
+            <small>Adds a Gift card box at the end of the members&rsquo; shop and the public shop. Members and public visitors can both buy one there. Needs the Gift cards switch on.</small>
           </span>
           {giftTileMsg && <em role="status">{giftTileMsg}</em>}
         </label>

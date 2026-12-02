@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { giftTileOn } from "@/lib/giftTile";
 import { getApprovedVisitor } from "@/lib/auth";
 import { getProducts, isExternal } from "@/lib/storage";
 import { applyVideoFlag, isEnabled } from "@/lib/flags";
@@ -98,7 +99,7 @@ export default async function Home({ searchParams }: { searchParams?: { next?: s
           </div>
         </div>
 
-        <RetailClient products={shopProducts} embedded pickup={await isEnabled("cash_pickup").catch(() => false)} />
+        <RetailClient products={shopProducts} embedded pickup={await isEnabled("cash_pickup").catch(() => false)} giftTile={await giftTileOn()} />
 
         <footer className="footnotes">
           <div className="footnotes-ornament" aria-hidden="true">

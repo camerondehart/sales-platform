@@ -9,13 +9,7 @@ import { applyStockFlag } from "@/lib/stock";
 import GalleryClient from "./GalleryClient";
 import { landingFor } from "@/lib/ambassadorPanel";
 import Scene from "@/app/components/Scene";
-import { getSettings } from "@/lib/settings";
-
-// Products tab checkbox: a gift card box in the shop grid, only with the gift_cards switch on.
-async function giftTileOn() {
-  if (!(await isEnabled("gift_cards").catch(() => false))) return false;
-  return !!(await getSettings().catch(() => null))?.giftCardTile;
-}
+import { giftTileOn } from "@/lib/giftTile";
 
 export const dynamic = "force-dynamic";
 
