@@ -63,6 +63,7 @@ unit "Night sky on the visitor's own clock (unit)" night-sky.cjs "Night sky unit
 unit "Scheduled sitewide sales (unit)" site-sales.cjs "Sitewide sales unit check failed"
 unit "Staff reply email greeting and sign-off once (unit)" handoff-reply.cjs "Staff reply email unit check failed"
 unit "Card and Apple Pay: who can pay, webhook signature (unit)" card-pay.cjs "Card payment unit check failed"
+unit "Switch profiles set starting values only (unit)" flag-profiles.cjs "Switch profile unit check failed"
 if [ -d /tmp/next-cache-keep ]; then mkdir -p /tmp/final/.next && mv /tmp/next-cache-keep /tmp/final/.next/cache; echo "Building (cached; --clean for a fresh build)…"; else echo "Building…"; fi
 (cd /tmp/final && npx next build >/tmp/harness/build.log 2>&1) || { echo "Build failed — see /tmp/harness/build.log"; exit 1; }
 set +e

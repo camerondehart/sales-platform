@@ -119,6 +119,7 @@ the rest switch features on.
 | `ZELLE_BANK_NAME`, `ZELLE_BANK_DOMAIN` | Optional: override `payments.zelleBank` in `brand.config.ts` (the bank whose Zelle emails are trusted, e.g. `wellsfargo.com`). |
 | `GITHUB_SITE_REQUESTS_REPO`, `GITHUB_SITE_REQUESTS_TOKEN` | Site change requests: the site's repository (`owner/name`, no default) and a fine-grained token for that repository only with **Issues: Read and write**. Without both, Settings → Site requests shows the setup steps. |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional: card / Apple Pay / Google Pay through Stripe Checkout (switch Card & Apple Pay checkout). Point a Stripe webhook at `<site>/api/webhooks/stripe` for `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Without both, no card button shows. |
+| `FLAG_PROFILE` | Optional: a switch profile from `lib/flagProfiles.ts` (e.g. `morea`). Switches never set in Settings start at the profile's values instead of the defaults; staff changes still win. Client folders live in `clients/<name>/` (brand, starting catalog, notes); build with `node scripts/use-client.mjs <name> && next build`. |
 | `SITE_REQUEST_APPROVER` | The developer's staff sign-in email: the only person who can approve, edit or remove site requests (never via the shared password). |
 
 ## 4. Deploying (Vercel)
