@@ -37,8 +37,9 @@ on its label, with a placard, grouped into rooms.
 - **Placard** = product `description`, in the platform's house format: lede,
   the painting's name, an Ingredients list, "May help", "How to use" (brewing)
   and "Size".
-- **Painting** = product `image`. `public/morea/*.svg` are stand-ins drawn after
-  her labels until her own photos are uploaded in Products.
+- **Painting** = product `image`. `public/morea/*.jpg` are Morea's own product
+  photos from her Etsy shop. Deep Black isn't on Etsy, so it has a drawn
+  stand-in (`deep-black.svg`) until she photographs it.
 
 The starting catalog has her 11 current teas from Etsy and her Wix site, with
 real names and Etsy prices. Ingredient lists are sample copy for Morea to
