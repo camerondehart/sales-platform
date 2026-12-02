@@ -9,6 +9,8 @@ https://claude.ai/artifact/4y8xS3fAjQxVGjg28zFi2d
 
 ## Deploying
 
+Hosted on Vercel the same way as the 4Peaks site: Vercel Blob for data, Resend for email, the Vercel AI Gateway for the Concierge, and the crons in `vercel.json`.
+
 | Setting | Value |
 | --- | --- |
 | Build command | `node scripts/use-client.mjs morea && next build` |
@@ -17,7 +19,9 @@ https://claude.ai/artifact/4y8xS3fAjQxVGjg28zFi2d
 | `AUTH_SECRET`, `ADMIN_PASSWORD` | Required, as for every deployment |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Card, Apple Pay and Google Pay (only if checkout runs on this platform, see below) |
 | `RESEND_API_KEY`, `INQUIRY_FROM_EMAIL`, `INQUIRY_TO_EMAIL` | Email list, receipts and staff alerts |
-| `BLOB_READ_WRITE_TOKEN` | Live data |
+| `BLOB_READ_WRITE_TOKEN` | Live data (Vercel Blob) |
+| `AI_GATEWAY_API_KEY` | Vercel AI Gateway. Set it at launch; the Concierge switches start off, so nothing is spent until one is switched on |
+| `CRON_SECRET` | Protects the cron endpoints |
 
 `use-client.mjs` copies `brand.config.ts` and the starting catalog
 (`products.json`) into place. Live products are in Blob and are never touched
