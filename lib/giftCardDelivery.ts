@@ -8,8 +8,8 @@ import { customerReplyTo } from "./replyTo";
 import { escapeHtml } from "./invoiceEmail";
 import { updateOrder, isCompleted, type Order } from "./orders";
 import { findUserByEmail } from "./users";
-import { activateForOrder, voidForOrder, markEmailed, returnHold, retakeHold, type GiftCard } from "./giftCards";
-import { giftMoney, GIFT_OCCASIONS } from "./giftCardRules";
+import { activateForOrder, voidForOrder, markEmailed, returnHold, retakeHold, releaseScheduled, type GiftCard } from "./giftCards";
+import { giftMoney, giftSendLabel, GIFT_OCCASIONS } from "./giftCardRules";
 import { designBackground, designMark } from "./giftDesign";
 
 export function siteUrlFrom(req?: Request): string {
@@ -84,6 +84,31 @@ export function buyerEmail(gifts: GiftCard[], bonuses: GiftCard[], site: string)
   };
 }
 
+/** Scheduled send: payment confirmed, the card goes out later. */
+export function buyerScheduledEmail(gifts: GiftCard[], bonuses: GiftCard[], site: string): { subject: string; html: string } {
+  const g = gifts[0];
+  const bonusTotal = bonuses.reduce((n, b) => n + b.amount, 0);
+  const when = giftSendLabel(g.sendAt || Date.now());
+  return {
+    subject: `Your gift card for ${g.toName} is scheduled for ${when}`,
+    html: shell("Your gift card is scheduled", `
+      <p style="line-height:1.55;">Thank you! We've confirmed your payment. Your ${giftMoney(g.amount)} gift card goes to <strong>${escapeHtml(g.toName)}</strong> by email on <strong>${escapeHtml(when)}</strong> (${brand.timezoneLabel} time).</p>
+      ${cardBlock(g)}
+      ${bonusTotal > 0 ? `<p style="margin-top:18px;line-height:1.55;">And a thank-you from us: <strong>${giftMoney(bonusTotal)} bonus credit</strong> is now in your account. It's used automatically at checkout in the members' shop.</p>` : ""}
+      ${g.fromUserId ? button(`${site}/gallery?giftcards=1`, "See your gift cards") : ""}`),
+  };
+}
+
+/** Scheduled send: the card just went out. */
+export function buyerSentEmail(g: GiftCard): { subject: string; html: string } {
+  return {
+    subject: `Your gift card for ${g.toName} was just delivered`,
+    html: shell("Your gift card was delivered", `
+      <p style="line-height:1.55;">Your scheduled ${giftMoney(g.amount)} gift card just went to <strong>${escapeHtml(g.toName)}</strong> by email.</p>
+      ${cardBlock(g)}`),
+  };
+}
+
 async function send(to: string, mail: { subject: string; html: string }): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey || !to) return false;
@@ -104,22 +129,42 @@ async function send(to: string, mail: { subject: string; html: string }): Promis
  */
 export async function deliverGiftCards(order: Order, site: string): Promise<GiftCard[]> {
   if (!order.giftCardOrder) return [];
-  const done = await activateForOrder(order.id, async (email) => {
-    const u = await findUserByEmail(email).catch(() => undefined);
-    return u && u.status === "approved" ? u : undefined;
-  });
+  const { done, scheduled } = await activateForOrder(order.id, findApproved);
   if (!isCompleted(order.status) && order.status !== "cancelled") {
     const now = Date.now();
     await updateOrder(order.id, { status: "completed", completedAt: now, paidAt: order.paidAt || now }).catch((err) => console.error("[gift cards] complete order", err));
   }
-  if (!done.length) return done;
+  if (!done.length && !scheduled.length) return done;
   const gifts = done.filter((c) => c.kind === "gift");
   const bonuses = done.filter((c) => c.kind === "bonus");
   const emailed: string[] = [];
   for (const c of gifts) if (!c.emailedAt && (await send(c.toEmail, recipientEmail(c, site)))) emailed.push(c.id);
   if (gifts.length) await send(order.userEmail, buyerEmail(gifts, bonuses, site));
+  // Scheduled send: the buyer hears it's paid and when it goes out.
+  else if (scheduled.length) await send(order.userEmail, buyerScheduledEmail(scheduled, bonuses, site));
   await markEmailed(emailed).catch(() => {});
   return done;
+}
+
+async function findApproved(email: string) {
+  const u = await findUserByEmail(email).catch(() => undefined);
+  return u && u.status === "approved" ? u : undefined;
+}
+
+/**
+ * Scheduled send: release paid cards whose time has come
+ * (the 15-minute cron), or the given cards right now (staff Send now). Emails
+ * the recipient and lets the buyer know. Safe to repeat: a card is released once.
+ */
+export async function sendScheduledGiftCards(site: string, ids?: string[]): Promise<GiftCard[]> {
+  const released = await releaseScheduled(findApproved, ids);
+  const emailed: string[] = [];
+  for (const c of released) {
+    if (!c.emailedAt && (await send(c.toEmail, recipientEmail(c, site)))) emailed.push(c.id);
+    if (c.fromEmail) await send(c.fromEmail, buyerSentEmail(c));
+  }
+  await markEmailed(emailed).catch(() => {});
+  return released;
 }
 
 /** A status change on any order: gift cards and gift card balance follow it. */

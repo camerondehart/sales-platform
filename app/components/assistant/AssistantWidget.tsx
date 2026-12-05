@@ -7,6 +7,7 @@ import EmailPreview from "@/app/components/EmailPreview";
 import { rememberChange } from "@/app/admin/recentChanges";
 import { track } from "@/lib/track";
 import EntrancePlayer from "@/app/components/EntrancePlayer";
+import ChatCardPay from "./ChatCardPay";
 import { ENTRANCE_THEMES, autoEntrance, isEntranceKey, type EntranceKey } from "@/lib/entranceThemes";
 import {
   CART_KEYS,
@@ -21,6 +22,7 @@ import {
   SHOP_PATH,
   SUPPORT_EMAIL,
   type ActionProposal,
+  type CardPayOffer,
   type ProductCard,
   type ShopEventDetail,
   type AssistantStatus,
@@ -88,6 +90,8 @@ type Msg = {
   todayKey?: string;
   /** Products the Concierge recommended, shown as cards. */
   products?: ProductCard[];
+  /** Pay by card button (show_card_checkout). */
+  cardPay?: CardPayOffer;
   /** Signature that lets this answer be read aloud (voice on). */
   voiceSig?: string;
   /** Small preview of a photo sent with this message (the full photo isn't kept). */
@@ -461,6 +465,7 @@ export default function AssistantWidget({ mode }: { mode: WidgetMode }) {
             draft: data.draft,
             todayKey: typeof data.todayKey === "string" ? data.todayKey : undefined,
             products: Array.isArray(data.products) ? data.products.slice(0, 4) : undefined,
+            cardPay: mode !== "admin" && data.cardPay && typeof data.cardPay === "object" ? data.cardPay : undefined,
             error: false,
           },
         ]);
@@ -858,6 +863,7 @@ export default function AssistantWidget({ mode }: { mode: WidgetMode }) {
                         })}
                       </div>
                     )}
+                    {m.cardPay && <ChatCardPay offer={m.cardPay} onLeave={() => setOpen(false)} />}
                     {m.error && (
                       <button className="as-retry" onClick={retryLast}>
                         Try again

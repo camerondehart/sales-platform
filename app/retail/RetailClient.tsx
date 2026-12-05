@@ -17,7 +17,9 @@ import NavIcon from "@/app/components/NavIcon";
 import { ambassadorRef } from "@/lib/ambassadorRef";
 import { PICKUP_ADDRESS, PICKUP_WHERE } from "@/lib/pickup";
 import CardPayButton from "@/app/components/CardPayButton";
+import BuyNowCard from "@/app/components/BuyNowCard";
 import GiftCardArt from "@/app/components/GiftCardArt";
+import BodyPortal from "@/app/components/BodyPortal";
 import { giftMoney, GIFT_MIN } from "@/lib/giftCardRules";
 
 type CartItem = { productId: string; quantity: number };
@@ -45,7 +47,10 @@ export default function RetailClient({
   signInNext,
   ambassadorId,
   giftTile = false,
+  cardPay = false,
 }: {
+  /** card_payments switch + Stripe keys (lib/shopCard.ts): Buy now by card / Apple Pay on each card and in the cart. */
+  cardPay?: boolean;
   products: Product[];
   /** Products tab "Show gift cards in the shop" (settings giftCardTile + gift_cards switch): a Gift card box at the end of the grid. */
   giftTile?: boolean;
@@ -221,6 +226,29 @@ export default function RetailClient({
             </button>
           </div>
           <div className={`grid${oneUp ? " grid-one-up" : ""}`}>
+            {/* Gift card box first in the shop. */}
+            {giftTile && !featuredIds && (
+              <article
+                className="card card-gift fade-rise"
+                style={{ animationDelay: "0ms" }}
+                onClick={() => { window.location.href = "/gift-cards"; }}
+              >
+                <div className="card-image card-gift-art" aria-hidden="true">
+                  <div className="card-gift-back"><GiftCardArt occasion="holidays" amount={100} size="small" tilt={false} /></div>
+                  <div className="card-gift-front"><GiftCardArt occasion="just-because" amount={50} size="small" tilt={false} /></div>
+                </div>
+                <div className="card-meta">
+                  <div>
+                    <div className="card-name">Gift card</div>
+                    <div className="card-category">Gift cards</div>
+                  </div>
+                  <div className="card-price"><span className="price-now">From {giftMoney(GIFT_MIN)}</span></div>
+                </div>
+                <a className="card-add" href="/gift-cards" onClick={(e) => e.stopPropagation()}>
+                  Send a gift card
+                </a>
+              </article>
+            )}
             {tiles.map(({ key, member, product: p }, idx) =>
               member ? (
                 <MemberPickCard key={key} product={p} pickedBy={pickedBy} next={signInNext} delay={Math.min(idx * 60, 480)} />
@@ -245,28 +273,6 @@ export default function RetailClient({
                 </button>
               </article>
               )
-            )}
-            {giftTile && !featuredIds && (
-              <article
-                className="card card-gift fade-rise"
-                style={{ animationDelay: `${Math.min(tiles.length * 60, 480)}ms` }}
-                onClick={() => { window.location.href = "/gift-cards"; }}
-              >
-                <div className="card-image card-gift-art" aria-hidden="true">
-                  <div className="card-gift-back"><GiftCardArt occasion="holidays" amount={100} size="small" tilt={false} /></div>
-                  <div className="card-gift-front"><GiftCardArt occasion="just-because" amount={50} size="small" tilt={false} /></div>
-                </div>
-                <div className="card-meta">
-                  <div>
-                    <div className="card-name">Gift card</div>
-                    <div className="card-category">Gift cards</div>
-                  </div>
-                  <div className="card-price"><span className="price-now">From {giftMoney(GIFT_MIN)}</span></div>
-                </div>
-                <a className="card-add" href="/gift-cards" onClick={(e) => e.stopPropagation()}>
-                  Send a gift card
-                </a>
-              </article>
             )}
           </div>
           </>
@@ -310,6 +316,7 @@ export default function RetailClient({
       )}
 
       {selected && (
+        <BodyPortal>
         <div className="modal-backdrop" onClick={() => setSelected(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()} style={{ overflowX: "hidden" }}>
             <button className="modal-close" onClick={() => setSelected(null)} aria-label="Close">×</button>
@@ -333,14 +340,17 @@ export default function RetailClient({
               <button className="submit" onClick={() => { addToCart(selected.id); setSelected(null); }}>
                 Add to cart
               </button>
+              {cardPay && <BuyNowCard items={[{ productId: selected.id, quantity: 1 }]} from="card" className="buy-alt modal-buy" />}
               <AskAboutProduct product={selected} onAsk={() => setSelected(null)} />
               <StoreHint productId={selected.id} />
             </div>
           </div>
         </div>
+        </BodyPortal>
       )}
 
       {cartOpen && (
+        <BodyPortal>
         <div className="drawer-backdrop" onClick={() => setCartOpen(false)}>
           <aside className="cart-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="cart-drawer-head">
@@ -390,17 +400,25 @@ export default function RetailClient({
                   <div style={{ fontSize: "0.8rem", color: "var(--ink-soft)", marginBottom: "0.9rem" }}>
                     {pickup ? "+ $10 shipping, or free local pickup" : "+ $10 shipping"}
                   </div>
+                  {cardPay && (
+                    <>
+                      <BuyNowCard items={detailed.map((i) => ({ productId: i.productId, quantity: i.quantity }))} from="cart" className="buy-alt cart-buy" label="Pay now" total={payable} />
+                      <div className="pay-or">or</div>
+                    </>
+                  )}
                   <button className="submit" onClick={() => { setCartOpen(false); setCheckoutOpen(true); }}>
-                    Checkout
+                    {pickup ? "Checkout · Venmo, Zelle or cash" : "Checkout · Venmo or Zelle"}
                   </button>
                 </div>
               </>
             )}
           </aside>
         </div>
+        </BodyPortal>
       )}
 
       {checkoutOpen && (
+        <BodyPortal>
         <RetailCheckout
           items={detailed}
           bundles={bundles}
@@ -408,6 +426,7 @@ export default function RetailClient({
           onClose={() => setCheckoutOpen(false)}
           onComplete={() => persist([])}
         />
+        </BodyPortal>
       )}
     </>
   );

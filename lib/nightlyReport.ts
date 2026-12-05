@@ -228,7 +228,7 @@ export async function reportExtras(siteUrl: string, now = Date.now()): Promise<R
           sold7Value: r2(cards.filter((c) => c.kind === "gift" && c.state !== "void" && c.createdAt >= d7).reduce((n, c) => n + c.amount, 0)),
           outstanding: r2(cards.filter((c) => c.state === "active").reduce((n, c) => n + c.balance, 0)),
           active: cards.filter((c) => c.state === "active" && c.balance > 0).length,
-          awaiting: cards.filter((c) => c.state === "awaiting").length,
+          awaiting: cards.filter((c) => c.state === "awaiting" && !c.paidAt).length,
         }
       : null;
 

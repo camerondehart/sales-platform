@@ -18,6 +18,7 @@ import AmbassadorWelcome from "./AmbassadorWelcome";
 import CopyCode from "./CopyCode";
 import { findDiscountByCode, type Discount } from "@/lib/discounts";
 import { AMBASSADOR_LOOKS, emojiFor, firstEmoji, lookFor, welcomeScript } from "@/lib/ambassadorLooks";
+import { shopCardOn } from "@/lib/shopCard";
 
 export const dynamic = "force-dynamic";
 
@@ -199,6 +200,7 @@ export default async function AmbassadorPage({ params, searchParams }: { params:
       <RetailClient
         products={products}
         stores={stores}
+        cardPay={await shopCardOn()}
         featuredIds={featured.length ? featured : undefined}
         pickedBy={featured.length ? first : undefined}
         memberPicks={Object.keys(memberPicks).length ? memberPicks : undefined}

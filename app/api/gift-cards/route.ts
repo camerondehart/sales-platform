@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cardOffered } from "@/lib/cardPay";
 import { Resend } from "resend";
 import { tooMany } from "@/lib/publicLimits";
 import { getApprovedVisitor, getVisitor } from "@/lib/auth";
@@ -14,6 +15,7 @@ import { recordRisk } from "@/lib/riskLog";
 import { cleanDesign, cleanWords, DESIGN_LINE_MAX, DESIGN_PROMPT_MAX } from "@/lib/giftDesign";
 import { designGiftCard } from "@/lib/giftDesigner";
 import { checkCardText, DECLINE_MESSAGE } from "@/lib/giftContent";
+import { brand } from "@/lib/brand";
 import {
   DEFAULT_GIFT_BONUS,
   GIFT_NOTE_MAX,
@@ -24,6 +26,8 @@ import {
   validGiftAmount,
   GIFT_MIN,
   GIFT_MAX,
+  giftSendLabel,
+  validSendAt,
   type GiftBonusRule,
 } from "@/lib/giftCardRules";
 
@@ -55,7 +59,7 @@ export async function GET() {
       credit: wallet.credit,
       canRedeem: creditOn,
       cards: wallet.cards.map(toWalletCard),
-      sent: sent.map((c) => ({ id: c.id, amount: c.amount, occasion: c.occasion, toName: c.toName, state: c.state, createdAt: c.createdAt, deliveredAt: c.deliveredAt })),
+      sent: sent.map((c) => ({ id: c.id, amount: c.amount, occasion: c.occasion, toName: c.toName, state: c.state, createdAt: c.createdAt, deliveredAt: c.deliveredAt, ...(c.sendAt && c.state === "awaiting" ? { sendAt: c.sendAt, paid: !!c.paidAt } : {}) })),
       bonus: await bonusRule(),
     },
     { headers: { "Cache-Control": "no-store" } }
@@ -151,6 +155,13 @@ export async function POST(req: Request) {
   const note = String(body.note || "").trim().slice(0, GIFT_NOTE_MAX) || undefined;
   if (!toName) return NextResponse.json({ error: "Who is the card for? Add their name." }, { status: 400 });
   if (!EMAIL_RE.test(toEmail)) return NextResponse.json({ error: "Add the recipient's email so we can send them the card." }, { status: 400 });
+  // Scheduled send: "YYYY-MM-DDTHH:mm" in brand.timezone; blank = send as soon as it's paid.
+  let sendAt: number | undefined;
+  if (body.sendAt) {
+    const v = validSendAt(body.sendAt);
+    if (!v.ok) return NextResponse.json({ error: v.error }, { status: 400 });
+    sendAt = v.at;
+  }
   // A custom card keeps the design shown in the preview, cleaned again here
   // (the browser could send anything). No design, or the switch off = refused.
   let design: ReturnType<typeof cleanDesign> = null;
@@ -187,7 +198,7 @@ export async function POST(req: Request) {
   });
 
   try {
-    await addAwaitingCard({ amount, occasion, toName, toEmail, fromName, fromEmail: user.email, fromUserId: guest ? "" : user.id, buyerName: user.name, note, ...(design ? { design } : {}), orderId: order.id, bonus: bonus > 0 ? bonus : undefined });
+    await addAwaitingCard({ amount, occasion, toName, toEmail, fromName, fromEmail: user.email, fromUserId: guest ? "" : user.id, buyerName: user.name, note, ...(design ? { design } : {}), orderId: order.id, bonus: bonus > 0 ? bonus : undefined, ...(sendAt ? { sendAt } : {}) });
   } catch (err) {
     console.error("[gift cards] couldn't save the card", err);
     await updateOrder(order.id, { status: "cancelled" }).catch(() => {});
@@ -204,7 +215,7 @@ export async function POST(req: Request) {
   if (apiKey) {
     const resend = new Resend(apiKey);
     try {
-      const sent = await resend.emails.send({ from, to: user.email, reply_to: customerReplyTo(), subject: `Your ${giftMoney(amount)} gift card for ${toName}: how to pay (Ref ${ref})`, html: buildInvoiceEmail(order, payLink) });
+      const sent = await resend.emails.send({ from, to: user.email, reply_to: customerReplyTo(), subject: `Your ${giftMoney(amount)} gift card for ${toName}: how to pay (Ref ${ref})`, html: buildInvoiceEmail(order, payLink, null, await cardOffered(order)) });
       emailed = !sent.error;
       if (sent.error) console.error("[gift cards] invoice refused", sent.error);
     } catch (err) {
@@ -218,12 +229,12 @@ export async function POST(req: Request) {
           to: adminEmail,
           reply_to: user.email,
           subject: `${emailed ? "" : "⚠ Customer email NOT sent — "}New gift card from ${user.name}${guest ? " (public shop)" : ""} — ${giftMoney(amount)}`,
-          html: `<p><strong>${escapeHtml(user.name)}</strong> (${escapeHtml(user.email)}) ordered a <strong>${giftMoney(amount)} ${escapeHtml(label)} gift card</strong> for ${escapeHtml(toName)} (${escapeHtml(toEmail)}). Ref <strong>${ref}</strong>.</p><p>The card is sent automatically once the payment is confirmed: match the Venmo/Zelle payment, or mark the order Paid or Completed.${bonus > 0 ? ` The buyer then gets ${giftMoney(bonus)} bonus credit.` : ""}</p><p><a href="${site}/admin?order=${order.id}">Open this order in admin</a></p>`,
+          html: `<p><strong>${escapeHtml(user.name)}</strong> (${escapeHtml(user.email)}) ordered a <strong>${giftMoney(amount)} ${escapeHtml(label)} gift card</strong> for ${escapeHtml(toName)} (${escapeHtml(toEmail)}). Ref <strong>${ref}</strong>.</p>${sendAt ? `<p>Scheduled to send on <strong>${escapeHtml(giftSendLabel(sendAt))}</strong> (${brand.timezoneLabel}). It goes out then, as long as the payment is confirmed by that time (or as soon as it is after).</p>` : ""}<p>The card is sent automatically once the payment is confirmed: match the Venmo/Zelle payment, or mark the order Paid or Completed.${bonus > 0 ? ` The buyer then gets ${giftMoney(bonus)} bonus credit.` : ""}</p><p><a href="${site}/admin?order=${order.id}">Open this order in admin</a></p>`,
         });
       } catch (err) {
         console.error("[gift cards] admin email failed", err);
       }
     }
   }
-  return NextResponse.json({ ok: true, orderId: order.id, ref, total: amount, bonus, emailed, payLink: `/pay/${order.paymentToken}` });
+  return NextResponse.json({ ok: true, orderId: order.id, ref, total: amount, bonus, emailed, payLink: `/pay/${order.paymentToken}`, ...(sendAt ? { sendAt } : {}) });
 }

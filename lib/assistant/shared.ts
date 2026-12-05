@@ -157,9 +157,23 @@ export type ProductCard = {
   canAdd: boolean;
 };
 
+/**
+ * The Concierge's Pay by card button (show_card_checkout:
+ * "the concierge should be able to surface the checkout with card/apple pay
+ * button too"). Only ever built by the server after the same checks the shop
+ * uses (lib/shopCard.ts shopCardOn, lib/cardPay.ts cardPlanFor).
+ * - cart: their shop cart. Public shop = straight to Stripe (BuyNowCard);
+ *   members' shop = opens checkout with Pay by card chosen.
+ * - order: one of their own unpaid orders (CardPayButton, /api/pay/card).
+ */
+export type CardPayOffer =
+  | { kind: "cart"; shop: "members" | "public" }
+  | { kind: "order"; token: string; ref: string; total: number; gift?: { charge: number; leftover: number } };
+
 export type ChatReply = {
   reply: string;
   products?: ProductCard[];
+  cardPay?: CardPayOffer;
   actions?: ActionProposal[];
   draft?: CampaignDraft;
   /** Set when this reply answers a Today-list button: its item ticks itself off once the cards are dealt with. */
@@ -195,6 +209,8 @@ export const EVT_ASK = "fp:assistant-ask";
 export const EVT_ADD_TO_CART = "fp:shop-add";
 export const EVT_VIEW_PRODUCT = "fp:shop-view";
 export const EVT_OPEN_CART = "fp:shop-open-cart";
+/** Chat Pay by card → the members' shop on screen opens checkout with card chosen. */
+export const EVT_CARD_CHECKOUT = "fp:shop-card-checkout";
 export type ShopEventDetail = { productId?: string; shop: "members" | "public"; handled?: boolean };
 /** Same keys the shop pages use, for adding from pages without a shop on them. */
 export const CART_KEYS = { members: "collective_cart_v1", public: "fp_retail_cart_v1" } as const;

@@ -1,6 +1,7 @@
 import { brand } from "@/lib/brand";
 import { isEnabled } from "@/lib/flags";
 import { CONSULT_ACK } from "@/lib/consultSlots";
+import { getApprovedVisitor } from "@/lib/auth";
 import SiteNav from "@/app/components/SiteNav";
 
 export const metadata = {
@@ -17,13 +18,15 @@ export const metadata = {
  * the Concierge, consultations, emails), update this page and /privacy, and
  * bump LAST_UPDATED. Members are emailed about significant changes (§18).
  */
-const LAST_UPDATED = "November 30, 2026";
+const LAST_UPDATED = "December 5, 2026";
 const SUPPORT = brand.supportEmail;
 const AGE = brand.minimumAge || 18;
 const PAY = [brand.payments.venmoHandle ? "Venmo" : "", brand.payments.zelle ? "Zelle" : ""].filter(Boolean);
 const PAY_TEXT = PAY.length ? PAY.join(" or ") : "the payment apps shown at checkout";
 /** Who sends the payment emails we match (Venmo itself; Zelle through our bank). */
 const PAY_FROM = [brand.payments.venmoHandle ? "Venmo" : "", brand.payments.zelle ? "our bank" : ""].filter(Boolean).join(" and from ");
+// Signed-in members also see the members' card line in §5.
+const LAST_UPDATED_MEMBERS = "December 5, 2026";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +37,8 @@ export default async function TermsPage() {
   const gifts = await isEnabled("gift_cards").catch(() => false);
   // Pay by card / Apple Pay through Stripe (switch card_payments, lib/cardPay.ts).
   const cards = await isEnabled("card_payments").catch(() => false);
+  // Pay by card for members' products (lib/cardGift.ts): only shown to a signed-in approved member.
+  const member = cards && (await isEnabled("gift_cards").catch(() => false)) && !!(await getApprovedVisitor().catch(() => null));
   return (
     <div className="shell">
       <header className="masthead">
@@ -50,7 +55,7 @@ export default async function TermsPage() {
         <div className="about-hero">
           <div className="about-kicker">The fine print</div>
           <h2 className="about-title">Terms of Service</h2>
-          <p className="about-lede">Last updated {LAST_UPDATED}</p>
+          <p className="about-lede">Last updated {member ? LAST_UPDATED_MEMBERS : LAST_UPDATED}</p>
         </div>
 
         <section className="about-block">
@@ -101,6 +106,14 @@ export default async function TermsPage() {
                 Where it&rsquo;s offered on an order, you can pay by card, Apple Pay or Google Pay on the secure payment page of
                 our payment processor, Stripe. Your card details go to Stripe, never to us, Stripe&rsquo;s terms apply to that
                 payment, and the order is marked paid once Stripe confirms it.
+                {member && (
+                  <>
+                    {" "}For members&rsquo; products, paying by card buys a {brand.shortName || brand.name} gift card for the order total rounded up to
+                    the next whole $5: the order is paid from that card and what&rsquo;s left stays on it in your account, under the
+                    gift card terms below. That card is yours, so it earns no bonus credit. If that order is cancelled, we either keep
+                    its amount on your gift card or refund what&rsquo;s still unspent on the card to the card you paid with.
+                  </>
+                )}
               </>
             ) : (
               <>We don&rsquo;t process card payments on this site.</>
@@ -123,7 +136,7 @@ export default async function TermsPage() {
           {gifts && (
             <p>
               <strong>Gift cards.</strong> Members and public shop visitors can buy gift cards on the site and pay for them like any order (bonus credit is for members only). A card is sent
-              to the recipient by email, and added to their account, once we&rsquo;ve confirmed the payment. Gift cards don&rsquo;t
+              to the recipient by email, and added to their account, once we&rsquo;ve confirmed the payment; if the buyer picks a send date, it&rsquo;s sent then (or as soon as the payment is confirmed, if that&rsquo;s later). Gift cards don&rsquo;t
               expire, are spent in {brand.members}&rsquo;s members&rsquo; shop (the balance comes off automatically at checkout,
               including shipping), and can&rsquo;t be exchanged for cash except where the law requires it{brand.legal.state === "California" ? " (in California, a balance under $10 can be cashed out on request)" : ""}. Treat
               the code like cash: anyone with it can add the card to their account. Bonus credit given with a gift card purchase is

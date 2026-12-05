@@ -58,6 +58,7 @@ export const FLAG_KEYS = [
   "gift_card_designer",
   "account_credit",
   "card_payments",
+  "member_cancel",
 ] as const;
 export type FlagKey = (typeof FLAG_KEYS)[number];
 
@@ -286,6 +287,12 @@ export const FLAGS: Record<FlagKey, FlagDef> = {
   card_payments: {
     label: "Card & Apple Pay checkout",
     description: "Adds a Pay by card button (card, Apple Pay, Google Pay) on the payment page and after checkout, through Stripe's own secure page; the site never sees the card number. Offered only for orders made up of public-shop products and for gift cards, so a member's order with any members-only product keeps Venmo, Zelle and cash. Stripe's confirmation marks the order Paid (and sends gift cards) with an Activity log entry. Needs STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in Vercel; without them no card button shows. Refunds are done in the Stripe dashboard.",
+    defaults: { production: false, preview: true, development: true },
+    built: true,
+  },
+  member_cancel: {
+    label: "Members can cancel unpaid orders",
+    description: "Adds a Cancel order button (with an Are you sure? step) to each unpaid order in a member's My Orders: waiting for Venmo, Zelle or cash, or not yet paid by card. Cancelling works like staff setting Cancelled: stock goes back, gift card or account credit used on it goes back, points spent on it come back, it's in the Activity log and the staff inbox gets an email. Paid, completed and card-paid orders can't be cancelled by the member. Off = no button; staff cancel as before.",
     defaults: { production: false, preview: true, development: true },
     built: true,
   },

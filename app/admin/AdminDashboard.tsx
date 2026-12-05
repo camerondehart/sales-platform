@@ -36,9 +36,13 @@ import QaIcon, { type QaIconName } from "./QaIcon";
 import FaqPanel from "./FaqPanel";
 import EntrancePanel from "./EntrancePanel";
 import EventsNotePanel, { EventNoteControls } from "./EventsNotePanel";
+import MemberGiftCards from "./MemberGiftCards";
 import GiftCardsPanel from "./GiftCardsPanel";
 import { giftLineLabel } from "@/lib/giftCardRules";
+import { cardGiftPairs, cardGiftPart, otherGiftApplied, shownTotal } from "@/lib/cardGiftView";
 import SiteRequestsPanel from "./SiteRequestsPanel";
+import { RefundBox, CancelChoice } from "./RefundBox";
+import { cardRefunded, cardRefundLeft, holdsCharge } from "@/lib/refundView";
 import SuspiciousPanel from "./SuspiciousPanel";
 import ShippingWeights from "./ShippingWeights";
 import StockCounts from "./StockCounts";
@@ -204,6 +208,9 @@ export default function AdminDashboard({
   }, [orderFilter, reminderExpireHours]);
   const [ordersPage, setOrdersPage] = useState(0);
   const [detailOrder, setDetailOrder] = useState<Order | null>(null);
+  // Refunds: open the order window with the refund form showing; ask before cancelling a card-via-gift-card order.
+  const [refundAuto, setRefundAuto] = useState(false);
+  const [cancelAsk, setCancelAsk] = useState<Order | null>(null);
 
   // Member history modal (orders + legacy inquiries)
   const [historyUser, setHistoryUser] = useState<PublicUser | null>(null);
@@ -1087,6 +1094,31 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
     setTimeout(() => setGiftTileMsg(""), 3000);
   }
 
+  // Settings → Email data export: the scheduled report on/off and how often.
+  const [reportOn, setReportOn] = useState(true);
+  const [reportEvery, setReportEvery] = useState(1);
+  const [reportMsg, setReportMsg] = useState("");
+  async function saveReport(change: { reportEnabled?: boolean; reportEveryDays?: number }) {
+    const was = { on: reportOn, every: reportEvery };
+    if (change.reportEnabled !== undefined) setReportOn(change.reportEnabled);
+    if (change.reportEveryDays !== undefined) setReportEvery(change.reportEveryDays);
+    setReportMsg("Saving…");
+    try {
+      const res = await adminFetch("/api/admin/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ partial: true, ...change }),
+      });
+      if (!res.ok) throw new Error();
+      setReportMsg("✓ Saved");
+    } catch {
+      setReportOn(was.on);
+      setReportEvery(was.every);
+      setReportMsg("Could not save. Try again.");
+    }
+    setTimeout(() => setReportMsg(""), 3000);
+  }
+
   // Named so the assistant can reload it after a confirmed change — otherwise
   // this form would still hold the old values and saving it would undo that.
   const loadSettings = () =>
@@ -1102,6 +1134,8 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
         setStPointsPerDollarRedeemed(s.pointsPerDollarRedeemed ?? 100);
         setStMinRedeem(s.minPointsToRedeem ?? 100);
         setGiftTile(!!s.giftCardTile);
+        setReportOn(s.reportEnabled !== false);
+        setReportEvery([1, 2, 3, 7].includes(s.reportEveryDays) ? s.reportEveryDays : 1);
       })
       .catch(() => {});
   useEffect(() => {
@@ -1272,7 +1306,15 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
     }
   }
 
-  async function changeOrderStatus(id: string, status: OrderStatus) {
+  async function changeOrderStatus(id: string, status: OrderStatus, money?: "credit" | "refund") {
+    // Paid by card through a gift card: ask first whether the money stays on their gift card or goes back to their card.
+    if (status === "cancelled" && !money) {
+      const o = orders.find((x) => x.id === id) || (detailOrder?.id === id ? detailOrder : undefined);
+      if (o && o.status !== "cancelled" && !o.giftCardOrder && cardGiftPart(o) > 0) {
+        setCancelAsk(o);
+        return;
+      }
+    }
     const previous = orders;
     const now = Date.now();
     setOrders(orders.map((o) =>
@@ -1290,7 +1332,7 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
     const res = await adminFetch("/api/admin/orders", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, status }),
+      body: JSON.stringify({ id, status, ...(money ? { money } : {}) }),
     });
     if (!res.ok) {
       setOrders(previous);
@@ -1298,6 +1340,7 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
     } else {
       const data = await res.json().catch(() => ({}));
       // Gift cards: say when a card went out, or when a cancel couldn't undo everything.
+      if (data.refundNote) alert(data.refundNote);
       if (data.warning) alert(data.warning);
       else if (data.giftCardsDelivered) alert(`Gift card sent. The recipient has their email and the card is in their account; the order is now Completed.`);
       if (data.order) {
@@ -2405,7 +2448,10 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
   // "Expired" = unpaid orders the automatic reminders gave up on (still pending,
   // revivable). They're kept out of the Pending pill so it stays actionable.
   const isExpired = (o: Order) => !!o.expiredAt && o.status === "pending";
-  const filteredOrders = orders.filter((o) =>
+  // A gift card bought by card to pay a member order shows inside that order, not as its own row.
+  const cardGift = cardGiftPairs(orders);
+  const listOrders = orders.filter((o) => !cardGift.hidden.has(o.id));
+  const filteredOrders = listOrders.filter((o) =>
     orderFilter === "all"
       ? o.status !== "cancelled"
       : orderFilter === "expired"
@@ -2865,7 +2911,7 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
                         <span className={`status-pill status-${o.status}`}>{STATUS_LABELS[o.status]}</span>
                         <VenmoCheck o={o} />
                         {o.userName}
-                        {!o.isInquiry && <span style={{ color: "var(--ink-soft)", fontWeight: 400 }}>· ${o.total.toFixed(2)}</span>}
+                        {!o.isInquiry && <span style={{ color: "var(--ink-soft)", fontWeight: 400 }}>· ${shownTotal(o).toFixed(2)}</span>}
                       </div>
                       <div className="user-meta">{formatDateTime(o.createdAt)}</div>
                     </div>
@@ -3096,10 +3142,10 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
           {/* Expired always has its own tab, right after Pending payment. */}
           {(["all", "pending", "expired", ...ORDER_STATUSES.filter((x) => x !== "pending")] as const).map((s) => {
             const count = s === "all"
-              ? orders.filter((o) => o.status !== "cancelled").length
+              ? listOrders.filter((o) => o.status !== "cancelled").length
               : s === "expired"
                 ? expiredCount
-                : orders.filter((o) => normalizeStatus(o.status) === normalizeStatus(s as OrderStatus) && !(s === "pending" && isExpired(o))).length;
+                : listOrders.filter((o) => normalizeStatus(o.status) === normalizeStatus(s as OrderStatus) && !(s === "pending" && isExpired(o))).length;
             const active = orderFilter === s;
             return (
               <button
@@ -3159,7 +3205,8 @@ ${qrSvg(qrUrl, { size: 520, margin: 3 })}
                         </span>
                       )}
                       {o.userName}
-                      {!o.isInquiry && <span style={{ color: "var(--ink-soft)", fontWeight: 400 }}>· ${o.total.toFixed(2)}</span>}
+                      {!o.isInquiry && <span style={{ color: "var(--ink-soft)", fontWeight: 400 }}>· ${shownTotal(o).toFixed(2)}</span>}
+                      {cardGiftPart(o) > 0 && <span className="rem-chip card-gift-chip" title="Paid by card through a gift card: open the order to see it">Card via gift card</span>}
                       {o.paymentMethod === "cash" && (
                         <span style={{ padding: "0.12rem 0.5rem", borderRadius: "999px", fontSize: "0.6rem", fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", background: "var(--yellow)", color: "var(--white)" }}>
                           <Glyph name="cash" /> Cash
@@ -4254,10 +4301,35 @@ We just finished a new run and wanted you to hear it first.
         />
       </section>
             ) },
-            { key: "export", icon: "mail", title: "Email data export", summary: "Send tonight's report and CSV backups now.", render: () => (
+            { key: "export", icon: "mail", title: "Email data export", summary: "The nightly report: on or off, how often, or send one now.", render: () => (
       <section className="admin-section">
         <h2>Email Data Export</h2>
-        <div className="notice">Sends the nightly report: revenue figures, what needs attention, top sellers, customer trends, plus CSV backups of revenue, orders, members, products and inquiries. Runs automatically each night — use this to send one now.</div>
+        <div className="notice">Sends the nightly report: revenue figures, what needs attention, top sellers, customer trends, plus CSV backups of revenue, orders, members, products and inquiries. Runs automatically at about 1am {brand.timezoneLabel} — use the button below to send one now.</div>
+        <div className="flag-list report-schedule">
+          <label className="flag-row">
+            <span className="flag-text">
+              <strong>Send the report automatically</strong>
+              <small>Off = no scheduled report email (and no CSV backups or staff password in your inbox). The Manager&rsquo;s take still runs on its own and shows on Today. Email export now still works.</small>
+            </span>
+            <span className={`ap-toggle flag-toggle${reportOn ? " on" : ""}`}>
+              <input type="checkbox" checked={reportOn} onChange={(e) => void saveReport({ reportEnabled: e.target.checked })} aria-label="Send the report automatically" />
+              <span className="ap-switch" aria-hidden="true" />
+            </span>
+          </label>
+          <label className={`flag-row${reportOn ? "" : " is-pending"}`}>
+            <span className="flag-text">
+              <strong>How often</strong>
+              <small>{reportEvery === 1 ? `Every night at about 1am ${brand.timezoneLabel}.` : `Every ${reportEvery === 7 ? "7" : reportEvery} days at about 1am ${brand.timezoneLabel}, counting from the day you change this.`}</small>
+            </span>
+            <select className="report-every" value={reportEvery} disabled={!reportOn} onChange={(e) => void saveReport({ reportEveryDays: Number(e.target.value) })} aria-label="How often the report is sent">
+              <option value={1}>Every night</option>
+              <option value={2}>Every 2 days</option>
+              <option value={3}>Every 3 days</option>
+              <option value={7}>Once a week</option>
+            </select>
+          </label>
+          {reportMsg && <em role="status" className="report-msg">{reportMsg}</em>}
+        </div>
         <button className="submit" onClick={handleEmailExport} disabled={exporting} style={{ width: "auto", padding: "0.75rem 1.5rem" }}>{exporting ? "Sending…" : <><Glyph name="mail" /> Email export now</>}</button>
         {exportMsg && <div style={{ marginTop: "1rem", fontStyle: "italic", color: "var(--mint)" }}>{exportMsg}</div>}
       </section>
@@ -4290,14 +4362,14 @@ We just finished a new run and wanted you to hear it first.
                     <div className="history-empty" style={{ padding: "1rem 0 1.5rem" }}>No orders or invoices yet.</div>
                   ) : (
                     <div className="history-list" style={{ marginBottom: "1.5rem" }}>
-                      {historyOrders.map((o) => (
+                      {historyOrders.filter((o) => !cardGiftPairs(historyOrders).hidden.has(o.id)).map((o) => (
                         <div key={o.id} className="history-item" style={{ cursor: "pointer" }} onClick={() => { closeHistory(); setDetailOrder(o); }}>
                           <div className="history-product" style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
                             <span style={{ display: "inline-block", padding: "0.12rem 0.55rem", borderRadius: "999px", fontSize: "0.6rem", fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--white)", background: STATUS_COLORS[o.status] }}>
                               {STATUS_LABELS[o.status]}
                             </span>
                             <VenmoCheck o={o} />
-                            {o.isInquiry ? "Inquiry" : `$${o.total.toFixed(2)}`} · #{o.id.slice(-6).toUpperCase()}
+                            {o.isInquiry ? "Inquiry" : `$${shownTotal(o).toFixed(2)}`} · #{o.id.slice(-6).toUpperCase()}
                           </div>
                           <div className="history-date">{formatDateTime(o.createdAt)}</div>
                           <div style={{ fontSize: "0.85rem", color: "var(--ink-soft)", marginTop: "0.25rem" }}>
@@ -4310,6 +4382,48 @@ We just finished a new run and wanted you to hear it first.
                       ))}
                     </div>
                   )}
+
+                  {/* Card payments, with Refund */}
+                  {(() => {
+                    const pairs = cardGiftPairs(historyOrders);
+                    const paid = historyOrders.filter((o) => holdsCharge(o));
+                    if (!paid.length) return null;
+                    return (
+                      <>
+                        <div className="history-count" style={{ marginBottom: "0.75rem" }}>
+                          {paid.length} card {paid.length === 1 ? "payment" : "payments"}
+                        </div>
+                        <div className="history-list card-pay-list" style={{ marginBottom: "1.5rem" }}>
+                          {paid.map((o) => {
+                            const parent = pairs.parentOf.get(o.id);
+                            const shown = parent || o;
+                            const refunded = cardRefunded(o);
+                            const left = cardRefundLeft(o);
+                            return (
+                              <div key={o.id} className="history-item card-pay-row">
+                                <div className="history-product">
+                                  ${(o.paidByCard?.amount || 0).toFixed(2)} by card · #{shown.id.slice(-6).toUpperCase()}
+                                  {parent ? " (through a gift card)" : o.giftCardOrder ? " (gift card)" : ""}
+                                </div>
+                                <div className="history-date">{formatDateTime(o.paidByCard?.at || o.createdAt)} · {STATUS_LABELS[shown.status]}</div>
+                                <div className="card-pay-refund">
+                                  <span>{refunded > 0 ? `$${refunded.toFixed(2)} refunded` : "Nothing refunded"}</span>
+                                  {left > 0 ? (
+                                    <button type="button" className="refund-open" onClick={() => { closeHistory(); setRefundAuto(true); setDetailOrder(shown); }}>Refund…</button>
+                                  ) : (
+                                    <span className="refund-why">Fully refunded</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    );
+                  })()}
+
+                  {/* Gift cards & account credit, with Edit balance */}
+                  <MemberGiftCards member={historyUser} />
 
                   {/* One-off Shippo labels (Members → Ship to Shippo) */}
                   {historyLabels.length > 0 && (
@@ -4969,13 +5083,26 @@ We just finished a new run and wanted you to hear it first.
       {detailOrder && (
         <OrderDetailModal
           order={detailOrder}
+          giftInside={cardGift.inside.get(detailOrder.id)}
+          paidFor={cardGift.parentOf.get(detailOrder.id)}
+          onOpenOrder={setDetailOrder}
           products={products}
-          onClose={() => setDetailOrder(null)}
+          autoRefund={refundAuto}
+          onClose={() => { setDetailOrder(null); setRefundAuto(false); }}
           onStatusChange={changeOrderStatus}
           onRefreshed={(o) => {
             setOrders((prev) => prev.map((x) => (x.id === o.id ? o : x)));
             setDetailOrder(o);
           }}
+        />
+      )}
+
+      {/* Cancel choice: paid by card through a gift card */}
+      {cancelAsk && (
+        <CancelChoice
+          order={cancelAsk}
+          onClose={() => setCancelAsk(null)}
+          onPick={(money) => { const id = cancelAsk.id; setCancelAsk(null); void changeOrderStatus(id, "cancelled", money); }}
         />
       )}
 
@@ -5103,12 +5230,23 @@ function Pager({
 // ============================================================
 function OrderDetailModal({
   order,
+  giftInside,
+  paidFor,
+  onOpenOrder,
   products,
   onClose,
   onStatusChange,
   onRefreshed,
+  autoRefund,
 }: {
   order: Order;
+  /** Opened from a member's Card payments "Refund": show the refund form straight away. */
+  autoRefund?: boolean;
+  /** The gift card order bought by card that paid this order (lib/cardGiftView.ts). */
+  giftInside?: Order;
+  /** For that gift card order: the member order it paid. */
+  paidFor?: Order;
+  onOpenOrder: (o: Order) => void;
   products: Product[];
   onClose: () => void;
   onStatusChange: (id: string, status: OrderStatus) => void;
@@ -5250,17 +5388,34 @@ function OrderDetailModal({
               <span>{order.giftCardOrder ? "Delivery (by email)" : order.shippingMethod === "pickup" ? "Local pickup" : "Shipping"}</span>
               <span>{order.shippingCost === 0 ? "Free" : `$${order.shippingCost.toFixed(2)}`}</span>
             </div>
-            {(order.giftCardApplied || 0) > 0 && (
+            {otherGiftApplied(order) > 0 && (
               <div style={{ display: "flex", justifyContent: "space-between", padding: "0.3rem 0", fontSize: "0.9rem", color: "var(--accent-strong)" }}>
-                <span>{(order.accountCreditApplied || 0) > 0 ? `Paid with ${giftLineLabel(order.giftCardApplied, order.accountCreditApplied).toLowerCase()}` : "Paid with gift card"}</span>
-                <span>−${(order.giftCardApplied || 0).toFixed(2)}</span>
+                <span>{(order.accountCreditApplied || 0) > 0 ? `Paid with ${giftLineLabel(otherGiftApplied(order), order.accountCreditApplied).toLowerCase()}` : "Paid with gift card"}</span>
+                <span>−${otherGiftApplied(order).toFixed(2)}</span>
               </div>
             )}
             <div style={{ display: "flex", justifyContent: "space-between", paddingTop: "0.6rem", marginTop: "0.4rem", borderTop: "1px solid var(--rule-soft)", fontWeight: 700 }}>
               <span>Total</span>
-              <span>${order.total.toFixed(2)}</span>
+              <span>${shownTotal(order).toFixed(2)}</span>
             </div>
           </div>
+
+          {/* Paid by card through a gift card: the gift card order, shown inside this one. */}
+          {cardGiftPart(order) > 0 && order.paidByCard && (
+            <div className="card-gift-trail">
+              <div className="card-gift-trail-head"><Glyph name="gift" /> Paid by card through a gift card</div>
+              <div className="card-gift-trail-row"><span>Card charged (Stripe){order.paidByCard.at ? `, ${formatDateTime(order.paidByCard.at)}` : ""}</span><span>${(order.paidByCard.amount || 0).toFixed(2)}</span></div>
+              <div className="card-gift-trail-row"><span>Bought gift card {order.paidByCard.giftCard}{giftInside ? ` (gift card order #${giftInside.id.slice(-6).toUpperCase()})` : ""}</span><span>${(order.paidByCard.amount || 0).toFixed(2)}</span></div>
+              <div className="card-gift-trail-row"><span>Used on this order</span><span>−${cardGiftPart(order).toFixed(2)}</span></div>
+              <div className="card-gift-trail-row card-gift-trail-left"><span>Left on the member&apos;s gift card</span><span>${Math.max(0, (order.paidByCard.amount || 0) - cardGiftPart(order)).toFixed(2)}</span></div>
+              <div className="card-gift-trail-note">
+                The gift card order holds the sale for revenue, so it&apos;s counted once.
+                {giftInside && (
+                  <> <button type="button" className="card-gift-trail-open" onClick={() => onOpenOrder(giftInside)}>Open the gift card order</button></>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Address + note */}
           {address && (
@@ -5273,7 +5428,13 @@ function OrderDetailModal({
             <div className="user-note" style={{ marginBottom: "1.25rem", fontSize: "0.9rem" }}>"{order.note}"</div>
           )}
 
-          {order.giftCardOrder && (
+          {order.giftCardOrder && paidFor && (
+            <div className="notice" style={{ fontSize: "0.88rem", marginBottom: "1rem" }}>
+              <Glyph name="gift" /> <strong>Gift card bought by card to pay order #{paidFor.id.slice(-6).toUpperCase()}.</strong> It shows inside that order in the Orders list. Nothing to ship or deliver.{" "}
+              <button type="button" className="card-gift-trail-open" onClick={() => onOpenOrder(paidFor)}>Open order #{paidFor.id.slice(-6).toUpperCase()}</button>
+            </div>
+          )}
+          {order.giftCardOrder && !paidFor && (
             <div className="notice" style={{ fontSize: "0.88rem", marginBottom: "1rem" }}>
               <Glyph name="gift" /> <strong>Gift card order.</strong> Nothing to ship. Once you&apos;ve checked the money arrived, Mark paid (or match the Venmo/Zelle payment) and the card is sent to the recipient automatically, with the buyer&apos;s bonus. Cancelling voids the card if it hasn&apos;t been spent.
             </div>
@@ -5306,7 +5467,7 @@ function OrderDetailModal({
               )}
             </div>
             <div style={{ fontSize: "0.78rem", color: "var(--ink-soft)", marginTop: "0.4rem" }}>
-              {order.paidAt ? `Paid ${formatDateTime(order.paidAt)}${order.paidByCard ? " by card (Stripe)" : ""}. ` : order.paidByCard ? `Paid by card (Stripe) ${formatDateTime(order.paidByCard.at)}. ` : ""}
+              {order.paidAt ? `Paid ${formatDateTime(order.paidAt)}${order.paidByCard ? ` by card (Stripe)${order.paidByCard.giftCard && (order.paidByCard.applied || 0) > 0 ? `, through gift card ${order.paidByCard.giftCard} ($${order.paidByCard.amount.toFixed(2)} charged, $${(order.paidByCard.amount - (order.paidByCard.applied || 0)).toFixed(2)} left on it)` : ""}` : ""}. ` : order.paidByCard ? `Paid by card (Stripe) ${formatDateTime(order.paidByCard.at)}. ` : ""}
               {order.shippedAt ? `Shipped ${formatDateTime(order.shippedAt)}.` : ""}
               {order.pickedUpAt ? `Picked up ${formatDateTime(order.pickedUpAt)}.` : ""}
               {order.pickupReadyAt ? ` Ready-for-pickup email ${order.pickupReadyFailed ? "FAILED" : "sent"} ${formatDateTime(order.pickupReadyAt)}${order.pickupReadyBy === "auto" ? " (automatically)" : ""}.` : ""}
@@ -5315,6 +5476,9 @@ function OrderDetailModal({
               <PickupReadyButton order={order} onRefreshed={onRefreshed} />
             )}
           </div>
+
+          {/* Refunds: to the card through Stripe, or noted as done off-site (lib/refunds.ts) */}
+          {!order.isInquiry && <RefundBox order={order} autoOpen={autoRefund} />}
 
           {/* Automatic payment reminders */}
           {order.status === "pending" && !order.isInquiry && order.paymentMethod !== "cash" && (
@@ -5567,10 +5731,25 @@ function TrackingLink({ n }: { n: string }) {
   );
 }
 
-/** A check next to a Paid/Completed order that a verified Venmo payment email is confirmed or linked to. */
+/**
+ * A check next to a Paid/Completed order that a verified Venmo payment email is confirmed or linked to,
+ * or that Stripe confirmed was paid by card.
+ */
 function VenmoCheck({ o, label }: { o: Order; label?: boolean }) {
   const v = (o as Order & { venmo?: { payer?: string; amount?: number; at?: number } }).venmo;
-  if (!v || (o.status !== "paid" && o.status !== "completed" && o.status !== "shipped" && o.status !== "picked-up")) return null;
+  const paid = o.status === "paid" || o.status === "completed" || o.status === "shipped" || o.status === "picked-up";
+  if (!v && o.paidByCard && paid) {
+    const c = o.paidByCard;
+    // Member order paid through a gift card bought by card (lib/cardGift.ts).
+    const via = c.giftCard && (c.applied || 0) > 0 ? ` for gift card ${c.giftCard}, $${(c.applied || 0).toFixed(2)} of it paid this order` : "";
+    const title = `Verified: paid by card $${c.amount.toFixed(2)} through Stripe${via}, ${formatDateTime(c.at)}`;
+    return (
+      <span className="venmo-check" title={title} aria-label={title} role="img">
+        <span aria-hidden="true">✓</span>{label ? <span className="venmo-check-label">Card verified</span> : null}
+      </span>
+    );
+  }
+  if (!v || !paid) return null;
   const amt = typeof v.amount === "number" ? ` $${v.amount.toFixed(2)}` : "";
   const title = `Verified: Venmo${amt}${v.payer ? ` from ${v.payer}` : ""}${v.at ? `, ${formatDateTime(v.at)}` : ""}`;
   return (

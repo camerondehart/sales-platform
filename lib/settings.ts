@@ -24,6 +24,12 @@ export type SiteSettings = {
   giftBonusMax?: number;
   /** Products tab checkbox: a gift card box in the members' shop grid. Off unless ticked. */
   giftCardTile?: boolean;
+  /** Settings → Nightly report box: false = no scheduled report. Missing = on. */
+  reportEnabled?: boolean;
+  /** How often the scheduled report goes out, in days: 1 (every night, default), 2, 3 or 7. */
+  reportEveryDays?: number;
+  /** Business-time-zone day ("YYYY-MM-DD") the interval was last changed; reports go out every N days from it. */
+  reportAnchorDay?: string;
   updatedAt: number;
 };
 
@@ -94,6 +100,24 @@ export async function saveSettings(settings: SiteSettings): Promise<SiteSettings
   await fs.mkdir(path.dirname(DATA_FILE), { recursive: true });
   await fs.writeFile(DATA_FILE, JSON.stringify(next, null, 2), "utf8");
   return next;
+}
+
+/** Choices for the report's interval (days). */
+export const REPORT_EVERY_DAYS = [1, 2, 3, 7] as const;
+
+/**
+ * Whether the scheduled report goes out on local day `today` (lib/periods
+ * pacificDay). Off = never; every N days counts from the day it was set.
+ */
+export function reportDueOn(s: Pick<SiteSettings, "reportEnabled" | "reportEveryDays" | "reportAnchorDay">, today: string): { due: boolean; why?: string } {
+  if (s.reportEnabled === false) return { due: false, why: "Nightly report is switched off (Settings → Nightly report)" };
+  const every = REPORT_EVERY_DAYS.includes(s.reportEveryDays as 1) ? (s.reportEveryDays as number) : 1;
+  if (every === 1 || !s.reportAnchorDay) return { due: true };
+  const day = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+  const since = Math.round((day(today) - day(s.reportAnchorDay)) / 86_400_000);
+  if (since > 0 && since % every === 0) return { due: true };
+  const next = every - (((since % every) + every) % every || every);
+  return { due: false, why: `Report goes out every ${every} days; next in ${next || every} day${(next || every) === 1 ? "" : "s"}` };
 }
 
 // "Buy N, save X%" applied to the cart subtotal (after per-item pricing).

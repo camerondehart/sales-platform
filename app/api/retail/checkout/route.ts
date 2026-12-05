@@ -190,7 +190,7 @@ export async function POST(req: Request) {
           paymentMethod === "cash"
             ? `Your order is confirmed — pickup details inside (Ref ${order.id.slice(-6).toUpperCase()})`
             : `Your order from ${brand.name} (Ref ${order.id.slice(-6).toUpperCase()})`,
-        html: paymentMethod === "cash" ? buildCashPickupEmail(order, payLink, brand.name) : buildInvoiceEmail(order, payLink, order.note),
+        html: paymentMethod === "cash" ? buildCashPickupEmail(order, payLink, brand.name) : buildInvoiceEmail(order, payLink, order.note, await cardOffered(order)),
       });
       emailed = !sent.error;
       if (sent.error) console.error("Retail invoice rejected by Resend", sent.error);

@@ -50,6 +50,14 @@ export async function GET(req: Request) {
   } catch (err) {
     failures.push(`invites: ${err instanceof Error ? err.message : err}`);
   }
+  // Scheduled gift cards whose send time has come.
+  try {
+    const { sendScheduledGiftCards } = await import("@/lib/giftCardDelivery");
+    const sent = await sendScheduledGiftCards(siteUrl);
+    if (sent.length) out.giftCardsSent = sent.map((c) => c.code);
+  } catch (err) {
+    failures.push(`gift cards: ${err instanceof Error ? err.message : err}`);
+  }
   // Housekeeping once an hour is plenty.
   if (new Date().getUTCMinutes() < 15) {
     try {

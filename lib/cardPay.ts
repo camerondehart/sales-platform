@@ -1,5 +1,8 @@
 import crypto from "crypto";
 import type { Order } from "./orders";
+import { giftCardCharge } from "./giftCardRules";
+import { brand } from "./brand";
+export { giftCardCharge };
 
 /**
  * Card, Apple Pay and Google Pay through Stripe Checkout.
@@ -57,6 +60,46 @@ export function cardEligible(order: Pick<Order, "status" | "total" | "isInquiry"
   });
 }
 
+/**
+ * Member orders with members-only products ("For member
+ * products, let's have an option to 'pay by card' which then will purchase a
+ * gift card rounded to the nearest $5 up for the total cost of the member
+ * product order, and then apply that gift card to the member order").
+ * The card is charged for a gift card worth the order's total rounded UP to
+ * the next whole $5 ($20.00 stays $20.00); once Stripe confirms, the card is
+ * made out to the member, the order's total comes off it, and what's left
+ * stays on it (lib/cardGift.ts).
+ */
+
+/** Can this member order be paid by card through a gift card? Pure. */
+export function cardGiftEligible(order: Pick<Order, "status" | "total" | "isInquiry" | "paymentMethod" | "shippingMethod" | "giftCardOrder" | "items" | "source" | "userId">): boolean {
+  if (order.status !== "pending" || order.isInquiry || order.giftCardOrder) return false;
+  if (order.source !== "member" || !order.userId || order.userId.startsWith("guest_")) return false;
+  if (!(order.total > 0)) return false;
+  if (order.paymentMethod === "cash" && order.shippingMethod === "pickup") return false;
+  return !!order.items?.length;
+}
+
+/**
+ * How this order can be paid by card, if at all: straight (public-shop
+ * products, gift card purchases) or through a gift card (member orders with
+ * members-only products; needs the gift_cards switch too). Never throws.
+ */
+export type CardPlan = { charge: number; viaGift: boolean; leftover: number };
+export async function cardPlanFor(order: Order): Promise<CardPlan | null> {
+  try {
+    if (await cardOffered(order)) return { charge: order.total, viaGift: false, leftover: 0 };
+    if (!stripeKey() || !(process.env.STRIPE_WEBHOOK_SECRET || "").trim()) return null;
+    if (!cardGiftEligible(order)) return null;
+    const { isEnabled } = await import("./flags");
+    if (!(await isEnabled("card_payments")) || !(await isEnabled("gift_cards"))) return null;
+    const charge = giftCardCharge(order.total);
+    return { charge, viaGift: true, leftover: Math.round((charge - order.total) * 100) / 100 };
+  } catch {
+    return null;
+  }
+}
+
 function form(params: Record<string, string | number | undefined>): string {
   const out = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") out.append(k, String(v));
@@ -69,21 +112,24 @@ function form(params: Record<string, string | number | undefined>): string {
  * come from the Stripe dashboard. The idempotency key means a double tap
  * gets the same payment page instead of a second one.
  */
-export async function startCardCheckout(order: Order, site: string): Promise<{ ok: true; url: string; id: string } | { ok: false; error: string }> {
+export async function startCardCheckout(order: Order, site: string, plan?: CardPlan): Promise<{ ok: true; url: string; id: string } | { ok: false; error: string }> {
   const key = stripeKey();
   if (!key) return { ok: false, error: "Card payments aren't set up yet." };
   const ref = order.id.slice(-6).toUpperCase();
-  const cents = toCents(order.total);
+  const viaGift = !!plan?.viaGift;
+  // Through a gift card: the charge is the gift card (order total rounded up to $5).
+  const cents = toCents(viaGift ? plan!.charge : order.total);
   const back = `${site}/pay/${order.paymentToken}`;
   const body = form({
     mode: "payment",
     "line_items[0][quantity]": 1,
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": cents,
-    "line_items[0][price_data][product_data][name]": order.giftCardOrder ? `Gift card order #${ref}` : `Order #${ref}`,
+    "line_items[0][price_data][product_data][name]": viaGift ? `${brand.shortName || brand.name} gift card for order #${ref}` : order.giftCardOrder ? `Gift card order #${ref}` : `Order #${ref}`,
     client_reference_id: order.id,
     "metadata[orderId]": order.id,
     "metadata[ref]": ref,
+    ...(viaGift ? { "metadata[kind]": "member_gift", "metadata[cover]": toCents(order.total) } : {}),
     "payment_intent_data[metadata][orderId]": order.id,
     "payment_intent_data[description]": `Order #${ref}`,
     customer_email: /\S+@\S+\.\S+/.test(order.userEmail || "") ? order.userEmail : undefined,
@@ -97,7 +143,7 @@ export async function startCardCheckout(order: Order, site: string): Promise<{ o
         Authorization: `Bearer ${key}`,
         "Content-Type": "application/x-www-form-urlencoded",
         // Same order + amount within 24h = the same payment page.
-        "Idempotency-Key": `fp_${order.id}_${cents}`,
+        "Idempotency-Key": `fp_${viaGift ? "gc_" : ""}${order.id}_${cents}`,
       },
       body,
       cache: "no-store",
@@ -152,4 +198,15 @@ export async function cardOffered(order: Order): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * What an invoice email offers for card (buildInvoiceEmail's `card`): true for
+ * a straight card payment, the gift card plan for a member order with
+ * members-only products, false for none. Never throws.
+ */
+export async function invoiceCard(order: Order): Promise<boolean | { charge: number; leftover: number }> {
+  const plan = await cardPlanFor(order);
+  if (!plan) return false;
+  return plan.viaGift ? { charge: plan.charge, leftover: plan.leftover } : true;
 }

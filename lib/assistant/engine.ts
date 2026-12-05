@@ -341,6 +341,8 @@ export async function handleChat(req: Request, body: { mode?: unknown; messages?
       reply: {
         reply: safe,
         products: products.length ? products : undefined,
+        // No pay button on a redirected (off-limits) answer either.
+        cardPay: safe === finalText && ctx.cardPay ? ctx.cardPay : undefined,
         actions: ctx.actions.length ? ctx.actions : undefined,
         draft: ctx.draft ? { ...ctx.draft, ...(todayKey ? { todayKey } : {}) } : undefined,
         todayKey: todayKey && (ctx.actions.length || ctx.draft) ? todayKey : undefined,

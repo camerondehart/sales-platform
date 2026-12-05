@@ -6,6 +6,7 @@ import { getSettings } from "@/lib/settings";
 import { DEFAULT_GIFT_BONUS } from "@/lib/giftCardRules";
 import Scene from "@/app/components/Scene";
 import GiftCardsClient from "./GiftCardsClient";
+import { shopCardOn } from "@/lib/shopCard";
 
 export const metadata = {
   title: `Gift cards · ${brand.members}`,
@@ -20,12 +21,14 @@ export const dynamic = "force-dynamic";
 export default async function GiftCardsPage() {
   if (!(await isEnabled("gift_cards").catch(() => false))) redirect("/retail");
   const user = await getApprovedVisitor();
+  // Buy now by card / Apple Pay (card_payments switch + Stripe keys).
+  const cardPay = await shopCardOn();
   const s = await getSettings();
   if (!user) {
     return (
       <>
         <Scene variant="soft" />
-        <GiftCardsClient userName="" bonus={{ ...DEFAULT_GIFT_BONUS, enabled: false }} guest />
+        <GiftCardsClient userName="" bonus={{ ...DEFAULT_GIFT_BONUS, enabled: false }} guest cardPay={cardPay} />
       </>
     );
   }
@@ -39,7 +42,7 @@ export default async function GiftCardsPage() {
   return (
     <>
       <Scene variant="soft" />
-      <GiftCardsClient userName={user.name} bonus={bonus} designer={designer} />
+      <GiftCardsClient userName={user.name} bonus={bonus} designer={designer} cardPay={cardPay} />
     </>
   );
 }

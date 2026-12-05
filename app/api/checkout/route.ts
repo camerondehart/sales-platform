@@ -23,7 +23,7 @@ import { recordRisk } from "@/lib/riskLog";
 import { giftWallet, spendBalance, returnHold } from "@/lib/giftCards";
 import { giftApplies } from "@/lib/giftCardRules";
 import crypto from "crypto";
-import { cardOffered } from "@/lib/cardPay";
+import { cardPlanFor, invoiceCard } from "@/lib/cardPay";
 
 const SHIPPING_FLAT = 10;
 
@@ -344,7 +344,7 @@ export async function POST(req: Request) {
           to: user.email,
           reply_to: customerReplyTo(),
           subject: `Your invoice — ${brand.name} (Ref ${order.id.slice(-6).toUpperCase()})`,
-          html: buildInvoiceEmail(order, payLink, order.note),
+          html: buildInvoiceEmail(order, payLink, order.note, await invoiceCard(order)),
         });
         emailed = !sent.error;
         if (sent.error) console.error("Invoice email rejected by Resend", sent.error);
@@ -375,8 +375,9 @@ export async function POST(req: Request) {
     }
   }
 
-  // Card / Apple Pay only when every item is a public-shop product (lib/cardPay.ts).
-  const card = !paidByGift && (await cardOffered(order)) ? { cardToken: order.paymentToken, cardTotal: order.total } : {};
+  // Member orders with members-only products pay by card through a gift card (lib/cardGift.ts).
+  const plan = !paidByGift && !isInquiry ? await cardPlanFor(order) : null;
+  const card = plan ? { cardToken: order.paymentToken, cardTotal: order.total, ...(plan.viaGift ? { cardGift: { charge: plan.charge, leftover: plan.leftover } } : {}) } : {};
   return NextResponse.json({ ok: true, orderId: order.id, emailed, ...(giftApplied > 0 ? { giftApplied, paidByGift } : {}), ...card });
 }
 

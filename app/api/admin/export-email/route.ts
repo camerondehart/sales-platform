@@ -127,7 +127,7 @@ async function logJobRun(req: Request, action: string): Promise<Response> {
     let note: string | undefined;
     try {
       const j = await res.clone().json();
-      note = j?.error ? String(j.error).slice(0, 300) : undefined;
+      note = j?.error ? String(j.error).slice(0, 300) : j?.skipped ? `Not sent: ${String(j.skipped).slice(0, 200)}` : undefined;
     } catch {
       /* ignore */
     }
@@ -174,6 +174,14 @@ async function runExport(req: Request) {
   if (!isAdminUser && !isCron) {
     console.warn("[export-email] rejected: neither admin session nor recognized cron request");
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  // Settings → Nightly report: the scheduled run can be off or
+  // every N days. "Email report now" (a signed-in admin's POST) always sends.
+  if (isCron && !(isAdminUser && req.method === "POST")) {
+    const { getSettings, reportDueOn } = await import("@/lib/settings");
+    const when = reportDueOn(await getSettings(), pacificDay());
+    if (!when.due) return NextResponse.json({ ok: true, sent: false, skipped: when.why });
   }
 
   const url = new URL(req.url);

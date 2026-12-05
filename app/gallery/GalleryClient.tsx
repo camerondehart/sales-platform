@@ -2,7 +2,7 @@
 
 import GiftCardArt from "@/app/components/GiftCardArt";
 import GiftWallet, { type GiftData, seenGiftIds, markGiftsSeen } from "@/app/components/GiftWallet";
-import { giftApplies, giftLineLabel, giftMoney, GIFT_MIN } from "@/lib/giftCardRules";
+import { giftApplies, giftCardCharge, giftLineLabel, giftMoney, GIFT_MIN } from "@/lib/giftCardRules";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import NavIcon from "@/app/components/NavIcon";
@@ -23,8 +23,9 @@ import { brand } from "@/lib/brand";
 import StoreHint from "@/app/components/StoreHint";
 import { FaceIdDevices, FaceIdIcon, FaceIdPrompt, useFaceIdPrompt } from "@/app/components/MemberFaceId";
 import LocalEventNote from "@/app/components/LocalEventNote";
-import CardPayButton from "@/app/components/CardPayButton";
+import CardPayButton, { CardGiftNote, type CardGiftPlan } from "@/app/components/CardPayButton";
 import ShopCategories from "@/app/components/ShopCategories";
+import PayMarks from "@/app/components/PayMarks";
 import { shopCategories, categoryKey } from "@/lib/shopCategories";
 import type { LocalEventNote as LocalEventNoteData } from "@/lib/localEvents";
 
@@ -51,6 +52,10 @@ type MemberOrder = {
   giftCardOrder?: boolean;
   giftCardApplied?: number;
   accountCreditApplied?: number;
+  /** Paid by card through a gift card (lib/cardGiftView.ts): shown inside the order. */
+  cardGift?: { charged: number; applied: number; left: number; code: string };
+  /** Unpaid and the member_cancel switch is on: show Cancel order. */
+  canCancel?: boolean;
 };
 
 // Inline line-art icons — stroke-based so they inherit text color
@@ -167,6 +172,7 @@ export default function GalleryClient({
   giftCards = false,
   ambassadorPanel = false,
   giftTile = false,
+  cardPay = false,
 }: {
   products: Product[];
   userName: string;
@@ -190,6 +196,8 @@ export default function GalleryClient({
   ambassadorPanel?: boolean;
   /** Products tab "Show gift cards in the shop" (settings giftCardTile + gift_cards switch). */
   giftTile?: boolean;
+  /** card_payments switch + Stripe keys: Buy now by card / Apple Pay on the gift card box (lib/shopCard.ts). */
+  cardPay?: boolean;
 }) {
   const router = useRouter();
   const [selected, setSelected] = useState<Product | null>(null);
@@ -203,6 +211,8 @@ export default function GalleryClient({
   const [cart, setCart] = useState<CartItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  // Opened from the cart's Pay by card button (members' products go through a gift card, lib/cardGift.ts).
+  const [checkoutCard, setCheckoutCard] = useState(false);
   useEffect(() => {
     if (cartOpen) track("cart_open");
   }, [cartOpen]);
@@ -236,7 +246,32 @@ export default function GalleryClient({
     return () => document.removeEventListener("mousedown", close);
   }, [menuOpen]);
 
+  // Cancel an unpaid order (switch member_cancel): asks once, then cancels.
+  const [cancelAsk, setCancelAsk] = useState<string | null>(null);
+  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancelMsg, setCancelMsg] = useState<{ id: string; text: string } | null>(null);
+  async function cancelOrder(id: string) {
+    setCancelBusy(true);
+    setCancelMsg(null);
+    try {
+      const res = await fetch("/api/account/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "cancel", id }) });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setMyOrders((list) => list.map((o) => (o.id === id ? { ...o, status: "cancelled", canCancel: false, paymentToken: null } : o)));
+        setCancelAsk(null);
+        setCancelMsg({ id, text: "Your order is cancelled. Nothing more to do." });
+      } else {
+        setCancelMsg({ id, text: data.error || "Couldn't cancel this order. Please try again." });
+      }
+    } catch {
+      setCancelMsg({ id, text: "Network error. Please try again." });
+    }
+    setCancelBusy(false);
+  }
+
   async function openOrders() {
+    setCancelAsk(null);
+    setCancelMsg(null);
     setMenuOpen(false);
     setOrdersOpen(true);
     setOrdersLoading(true);
@@ -407,6 +442,16 @@ export default function GalleryClient({
     add: (id) => addToCart(id),
     view: (p) => setSelected(p),
     openCart: () => setCartOpen(true),
+    // The Concierge's Pay by card (show_card_checkout): same as the cart's button.
+    cardCheckout: () => {
+      if (isAdminPreview || !(cardPay && giftCards) || loadCart().length === 0) {
+        setCartOpen(true);
+        return;
+      }
+      setCartOpen(false);
+      setCheckoutCard(true);
+      setCheckoutOpen(true);
+    },
   });
 
   function setQuantity(productId: string, quantity: number) {
@@ -732,6 +777,29 @@ export default function GalleryClient({
           <div className="empty">Nothing here just yet — check back soon.</div>
         ) : (
           <div className={`grid${oneUp ? " grid-one-up" : ""}`} key={activeCat}>
+            {/* Gift card box first in the shop. */}
+            {giftTile && activeCat === "all" && (
+              <article
+                className="card card-gift fade-rise"
+                style={{ animationDelay: "0ms" }}
+                onClick={() => router.push("/gift-cards")}
+              >
+                <div className="card-image card-gift-art" aria-hidden="true">
+                  <div className="card-gift-back"><GiftCardArt occasion="holidays" amount={100} size="small" tilt={false} /></div>
+                  <div className="card-gift-front"><GiftCardArt occasion="just-because" amount={50} size="small" tilt={false} /></div>
+                </div>
+                <div className="card-meta">
+                  <div>
+                    <div className="card-name">Gift card</div>
+                    <div className="card-category">Gift cards</div>
+                  </div>
+                  <div className="card-price"><span className="price-now">From {giftMoney(GIFT_MIN)}</span></div>
+                </div>
+                <a className="card-add" href="/gift-cards" onClick={(e) => e.stopPropagation()}>
+                  Send a gift card
+                </a>
+              </article>
+            )}
             {visibleProducts.map((p, idx) => (
               <article
                 key={p.id}
@@ -762,28 +830,6 @@ export default function GalleryClient({
                 </button>
               </article>
             ))}
-            {giftTile && activeCat === "all" && (
-              <article
-                className="card card-gift fade-rise"
-                style={{ animationDelay: `${Math.min(visibleProducts.length * 60, 480)}ms` }}
-                onClick={() => router.push("/gift-cards")}
-              >
-                <div className="card-image card-gift-art" aria-hidden="true">
-                  <div className="card-gift-back"><GiftCardArt occasion="holidays" amount={100} size="small" tilt={false} /></div>
-                  <div className="card-gift-front"><GiftCardArt occasion="just-because" amount={50} size="small" tilt={false} /></div>
-                </div>
-                <div className="card-meta">
-                  <div>
-                    <div className="card-name">Gift card</div>
-                    <div className="card-category">Gift cards</div>
-                  </div>
-                  <div className="card-price"><span className="price-now">From {giftMoney(GIFT_MIN)}</span></div>
-                </div>
-                <a className="card-add" href="/gift-cards" onClick={(e) => e.stopPropagation()}>
-                  Send a gift card
-                </a>
-              </article>
-            )}
           </div>
         )}
         <footer className="footnotes">
@@ -954,15 +1000,35 @@ export default function GalleryClient({
                   {isAdminPreview ? (
                     <div className="notice" style={{ fontSize: "0.85rem" }}>Checkout is disabled in admin preview.</div>
                   ) : (
-                    <button
-                      className="submit"
-                      onClick={() => {
-                        setCartOpen(false);
-                        setCheckoutOpen(true);
-                      }}
-                    >
-                      Checkout
-                    </button>
+                    <>
+                      {cardPay && giftCards && (
+                        <>
+                          <button
+                            type="button"
+                            className="buy-alt cart-buy"
+                            onClick={() => {
+                              setCartOpen(false);
+                              setCheckoutCard(true);
+                              setCheckoutOpen(true);
+                            }}
+                          >
+                            <span className="card-buy-main">Pay by card</span>
+                            <PayMarks />
+                          </button>
+                          <div className="pay-or">or</div>
+                        </>
+                      )}
+                      <button
+                        className="submit"
+                        onClick={() => {
+                          setCartOpen(false);
+                          setCheckoutCard(false);
+                          setCheckoutOpen(true);
+                        }}
+                      >
+                        Checkout · Venmo, Zelle or cash
+                      </button>
+                    </>
                   )}
                 </div>
               </>
@@ -986,6 +1052,8 @@ export default function GalleryClient({
           defaultAddress={{ addressLine1, addressLine2, city, state, postalCode }}
           onClose={() => setCheckoutOpen(false)}
           onComplete={() => clearCart()}
+          cardPay={cardPay && giftCards}
+          startWithCard={checkoutCard}
         />
       )}
 
@@ -1081,19 +1149,27 @@ export default function GalleryClient({
                             <span>−${o.discount.toFixed(2)}</span>
                           </div>
                         )}
-                        {(o.giftCardApplied || 0) > 0 && (
+                        {(o.giftCardApplied || 0) - (o.cardGift?.applied || 0) > 0.004 && (
                           <div className="pay-item" style={{ color: "var(--accent-strong)" }}>
-                            <span>{giftLineLabel(o.giftCardApplied, o.accountCreditApplied)}</span>
-                            <span>−${(o.giftCardApplied || 0).toFixed(2)}</span>
+                            <span>{giftLineLabel((o.giftCardApplied || 0) - (o.cardGift?.applied || 0), o.accountCreditApplied)}</span>
+                            <span>−${((o.giftCardApplied || 0) - (o.cardGift?.applied || 0)).toFixed(2)}</span>
                           </div>
                         )}
                         {!o.isInquiry && (
                           <div className="pay-item pay-total">
                             <span>{o.shippingMethod === "pickup" ? "Total (pickup)" : "Total (incl. shipping)"}</span>
-                            <span>${o.total.toFixed(2)}</span>
+                            <span>${(o.total + (o.cardGift?.applied || 0)).toFixed(2)}</span>
                           </div>
                         )}
                       </div>
+                      {o.cardGift && (
+                        <div className="card-gift-trail card-gift-trail-member">
+                          <div className="card-gift-trail-head">Paid by card through a gift card</div>
+                          <div className="card-gift-trail-row"><span>Charged to your card</span><span>${o.cardGift.charged.toFixed(2)}</span></div>
+                          <div className="card-gift-trail-row"><span>Used on this order</span><span>−${o.cardGift.applied.toFixed(2)}</span></div>
+                          <div className="card-gift-trail-row card-gift-trail-left"><span>Stayed on your gift card</span><span>${o.cardGift.left.toFixed(2)}</span></div>
+                        </div>
+                      )}
                       {o.trackingNumber && (
                         <div className="my-order-note">
                           📦 Tracking:{" "}
@@ -1116,6 +1192,25 @@ export default function GalleryClient({
                             : "I've sent my payment →"}
                         </a>
                       )}
+                      {o.canCancel && o.status === "pending" && cancelAsk !== o.id && (
+                        <button type="button" className="my-order-cancel" onClick={() => { setCancelAsk(o.id); setCancelMsg(null); }}>
+                          Cancel order
+                        </button>
+                      )}
+                      {cancelAsk === o.id && o.status === "pending" && (
+                        <div className="my-order-confirm" role="alertdialog" aria-label={`Cancel order ${o.shortId}?`}>
+                          <div className="my-order-confirm-q">Cancel order #{o.shortId}? Please don&rsquo;t send a payment for it.</div>
+                          <div className="my-order-confirm-row">
+                            <button type="button" className="my-order-cancel-yes" disabled={cancelBusy} onClick={() => cancelOrder(o.id)}>
+                              {cancelBusy ? "Cancelling…" : "Yes, cancel it"}
+                            </button>
+                            <button type="button" className="my-order-cancel-no" disabled={cancelBusy} onClick={() => setCancelAsk(null)}>
+                              Keep my order
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {cancelMsg?.id === o.id && <div className="my-order-note" role="status">{cancelMsg.text}</div>}
                     </div>
                   ))}
                 </div>
@@ -1252,6 +1347,8 @@ function CheckoutModal({
   defaultAddress,
   onClose,
   onComplete,
+  cardPay = false,
+  startWithCard = false,
 }: {
   items: Array<CartItem & { product: Product }>;
   subtotal: number;
@@ -1263,6 +1360,10 @@ function CheckoutModal({
   giftBalance?: number;
   /** The part of giftBalance that is account credit (Redeem to my account): only changes the line's name. */
   giftCredit?: number;
+  /** Pay by card offered (card_payments + gift_cards switches, Stripe keys): members' products go through a gift card (lib/cardGift.ts). */
+  cardPay?: boolean;
+  /** Opened from the cart's Pay by card button: card is already chosen. */
+  startWithCard?: boolean;
   onOrderPlaced: () => void;
   defaultAddress: {
     addressLine1: string;
@@ -1275,7 +1376,7 @@ function CheckoutModal({
   onComplete: () => void;
 }) {
   const [shippingMethod, setShippingMethod] = useState<"ship" | "pickup">("ship");
-  const [paymentMethod, setPaymentMethod] = useState<"invoice" | "cash">("invoice");
+  const [paymentMethod, setPaymentMethod] = useState<"invoice" | "cash" | "card">(cardPay && startWithCard ? "card" : "invoice");
   const [isInquiry, setIsInquiry] = useState(false);
 
   // Discount code
@@ -1325,8 +1426,12 @@ function CheckoutModal({
     cash: boolean;
     total: number;
     paidByGift?: boolean;
-    /** Pay by card / Apple Pay now (every item is a public-shop product, lib/cardPay.ts). */
+    /** Pay by card / Apple Pay now (lib/cardPay.ts). */
     cardToken?: string;
+    /** Members' products: card pays through a gift card rounded up to $5 (lib/cardGift.ts). */
+    cardGift?: CardGiftPlan;
+    /** Chose card, but Stripe's page couldn't open: why. */
+    cardError?: string;
   }>(null);
   const [error, setError] = useState("");
 
@@ -1396,6 +1501,15 @@ function CheckoutModal({
   const giftApplied = isInquiry ? 0 : giftApplies(giftBalance, beforeGift);
   const total = Math.round(Math.max(0, beforeGift - giftApplied) * 100) / 100;
   const paidByGift = giftApplied > 0 && total <= 0;
+  // Pay by card: public-shop products are charged as they are;
+  // anything members-only goes through a gift card rounded up to the next $5.
+  const payByCard = cardPay && paymentMethod === "card" && !isInquiry && !paidByGift;
+  const allPublic = items.every((i) => {
+    const v = i.product.visibility || (i.product.retail ? "both" : "internal");
+    return v === "external" || v === "both";
+  });
+  const cardGift: CardGiftPlan | null = cardPay && !allPublic && total > 0 ? { charge: giftCardCharge(total), leftover: Math.round((giftCardCharge(total) - total) * 100) / 100 } : null;
+  const cardCharge = cardGift ? cardGift.charge : total;
   const addressRequired = shippingMethod === "ship" && !isInquiry;
 
   async function handleSubmit(e: React.FormEvent) {
@@ -1431,7 +1545,7 @@ function CheckoutModal({
         body: JSON.stringify({
           items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
           shippingMethod,
-          paymentMethod: shippingMethod === "pickup" ? paymentMethod : "invoice",
+          paymentMethod: shippingMethod === "pickup" && paymentMethod === "cash" ? "cash" : "invoice",
           discountCode: applied?.code,
           redeemPoints: redeemPoints > 0 ? redeemPoints : undefined,
           note: note.trim() || undefined,
@@ -1453,6 +1567,23 @@ function CheckoutModal({
       if (!isInquiry) track("order_placed", { value: total, shop: "member", campaign: sessionCampaign() });
       onComplete();
       onOrderPlaced(); // refresh points balance
+      const cardToken = typeof data.cardToken === "string" ? data.cardToken : undefined;
+      const placedGift: CardGiftPlan | undefined = data.cardGift && typeof data.cardGift.charge === "number" ? { charge: data.cardGift.charge, leftover: Number(data.cardGift.leftover) || 0 } : undefined;
+      // Chose Pay by card: straight on to Stripe's secure page.
+      let cardError: string | undefined;
+      if (payByCard && cardToken) {
+        try {
+          const r = await fetch("/api/pay/card", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: cardToken }) });
+          const d = await r.json().catch(() => ({}));
+          if (r.ok && d.url) {
+            window.location.href = d.url;
+            return;
+          }
+          cardError = d.error || "Card payment couldn't start just now. Please try again below.";
+        } catch {
+          cardError = "Card payment couldn't start just now. Please try again below.";
+        }
+      }
       setPlaced({
         isInquiry,
         emailed: !!data.emailed,
@@ -1460,7 +1591,9 @@ function CheckoutModal({
         cash: shippingMethod === "pickup" && paymentMethod === "cash" && !data.paidByGift,
         total: typeof data.giftApplied === "number" ? Math.max(0, Math.round((beforeGift - data.giftApplied) * 100) / 100) : total,
         paidByGift: !!data.paidByGift,
-        cardToken: typeof data.cardToken === "string" ? data.cardToken : undefined,
+        cardToken,
+        cardGift: placedGift,
+        cardError,
       });
     } catch {
       setError("Network error. Please try again.");
@@ -1501,7 +1634,8 @@ function CheckoutModal({
 
               {placed.cardToken && !placed.isInquiry && (
                 <div className="checkout-card-pay">
-                  <CardPayButton token={placed.cardToken} total={placed.total} />
+                  {placed.cardError && <div className="gate-error" style={{ marginBottom: "0.7rem" }}>{placed.cardError}</div>}
+                  <CardPayButton token={placed.cardToken} total={placed.total} gift={placed.cardGift} />
                 </div>
               )}
 
@@ -1605,19 +1739,28 @@ function CheckoutModal({
                   {cashSaves > 0 && <p className="cash-hint">💵 Choose Local pickup and Cash at pickup to save ${cashSaves.toFixed(2)} with cash pickup deals.</p>}
                 </div>
 
-                {shippingMethod === "pickup" && !isInquiry && (
+                {(shippingMethod === "pickup" || (cardPay && !paidByGift)) && !isInquiry && (
                   <div className="field">
                     <label>How would you like to pay?</label>
                     <div className="choice-row">
-                      <label className={`choice ${paymentMethod === "invoice" ? "active" : ""}`}>
-                        <input type="radio" name="paymethod" checked={paymentMethod === "invoice"} onChange={() => setPaymentMethod("invoice")} />
-                        <span>✉️ Pay by invoice<small>Payment instructions emailed to you</small></span>
+                      <label className={`choice ${paymentMethod === "invoice" || (paymentMethod === "cash" && shippingMethod !== "pickup") || (paymentMethod === "card" && !cardPay) ? "active" : ""}`}>
+                        <input type="radio" name="paymethod" checked={paymentMethod === "invoice" || (paymentMethod === "cash" && shippingMethod !== "pickup") || (paymentMethod === "card" && !cardPay)} onChange={() => setPaymentMethod("invoice")} />
+                        <span>✉️ Pay by invoice<small>Venmo or Zelle, emailed to you</small></span>
                       </label>
-                      <label className={`choice ${paymentMethod === "cash" ? "active" : ""}`}>
-                        <input type="radio" name="paymethod" checked={paymentMethod === "cash"} onChange={() => setPaymentMethod("cash")} />
-                        <span>💵 Cash at pickup<small>Bring ${total.toFixed(2)}</small></span>
-                      </label>
+                      {cardPay && !paidByGift && (
+                        <label className={`choice ${paymentMethod === "card" ? "active" : ""}`}>
+                          <input type="radio" name="paymethod" checked={paymentMethod === "card"} onChange={() => setPaymentMethod("card")} />
+                          <span>💳 Pay by card<small>Card · Apple Pay{cardGift ? ` · $${cardGift.charge.toFixed(2)}` : ""}</small></span>
+                        </label>
+                      )}
+                      {shippingMethod === "pickup" && (
+                        <label className={`choice ${paymentMethod === "cash" ? "active" : ""}`}>
+                          <input type="radio" name="paymethod" checked={paymentMethod === "cash"} onChange={() => setPaymentMethod("cash")} />
+                          <span>💵 Cash at pickup<small>Bring ${total.toFixed(2)}</small></span>
+                        </label>
+                      )}
                     </div>
+                    {payByCard && cardGift && <CardGiftNote gift={cardGift} total={total} />}
                   </div>
                 )}
 
@@ -1731,7 +1874,7 @@ function CheckoutModal({
                 </div>
 
                 <button type="submit" className="submit" disabled={submitting}>
-                  {submitting ? (isInquiry ? "Sending…" : "Placing…") : isInquiry ? "Send my question" : `Place order · $${total.toFixed(2)}`}
+                  {submitting ? (isInquiry ? "Sending…" : payByCard ? "Opening secure checkout…" : "Placing…") : isInquiry ? "Send my question" : payByCard ? `Place order · Pay $${cardCharge.toFixed(2)} by card` : `Place order · $${total.toFixed(2)}`}
                 </button>
                 <button type="button" className="ask-instead" onClick={() => { setIsInquiry(!isInquiry); setError(""); }}>
                   {isInquiry ? "← Back to placing an order" : "Not ready to buy? Ask a question about these items"}

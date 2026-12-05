@@ -96,12 +96,29 @@ export function addressBlock(order: Order): string {
     </div>`;
 }
 
-export function buildInvoiceEmail(order: Order, payLink: string, note?: string | null): string {
+/** Paid by card through a gift card (lib/cardGift.ts): what's left on it. */
+function cardGiftLine(order: Order): string {
+  const c = order.paidByCard;
+  if (!c?.giftCard || !(c.applied && c.applied > 0)) return "";
+  const left = Math.round((c.amount - c.applied) * 100) / 100;
+  return `<div style="margin-top: 0.6rem; font-size: 0.9rem;">Your card paid for a $${c.amount.toFixed(2)} gift card, which covered this order${left > 0 ? `. The other <strong>$${left.toFixed(2)}</strong> stays on your gift card in your account and comes off your next order automatically.` : "."}</div>`;
+}
+
+/**
+ * `card`: the order can be paid by card / Apple Pay (cardOffered in lib/cardPay.ts). The email then
+ * offers that first, a button to /pay/<token>?pay=card that goes straight to Stripe.
+ * A member order with members-only products passes its gift card plan instead (lib/cardGift.ts):
+ * the button shows the rounded-up charge and a line says what stays on the gift card.
+ */
+export function buildInvoiceEmail(order: Order, payLink: string, note?: string | null, card: boolean | { charge: number; leftover: number } = false): string {
+  const gift = typeof card === "object" && card ? card : null;
   const shippingLabel = order.giftCardOrder
     ? "Delivery (by email)"
     : order.shippingMethod === "pickup" ? "Local pickup" : "Shipping / adjustment";
   // Paid in full with gift card balance (lib/giftCards.ts): nothing left to send.
   const paidByGift = !!order.giftCardApplied && order.total <= 0;
+  // Paid by card from the shop (lib/shopCard.ts): a receipt, nothing left to send.
+  const paidByCard = !!order.paidByCard && order.status !== "pending" && order.status !== "cancelled";
   return `
   <!DOCTYPE html>
   <html><head><meta charset="UTF-8"></head>
@@ -128,8 +145,17 @@ export function buildInvoiceEmail(order: Order, payLink: string, note?: string |
         ${order.giftCardOrder ? `<p style="margin-top: 1.25rem; line-height: 1.6; font-size: 0.92rem;">Your gift card is sent to its recipient as soon as we've confirmed your payment.</p>` : addressBlock(order)}
         ${order.shippingMethod === "pickup" && !order.giftCardOrder ? pickupInstructionsHtml() : ""}
         ${note ? `<div style="margin-top: 1.25rem; background: #e8e5e5; padding: 1rem; border-radius: 4px; font-size: 0.9rem;"><strong>Note:</strong><br/>${escapeHtml(note)}</div>` : ""}
-        ${paidByGift ? `<div style="margin-top: 1.75rem; background: #f3f6ec; padding: 1.25rem; border-radius: 8px; text-align: center; line-height: 1.6;"><strong>Paid in full with your gift card.</strong> Nothing more to pay: we'll get your order ready.</div>` : `
-        <div style="margin-top: 1.75rem; background: #f3f6ec; padding: 1.25rem; border-radius: 8px;">
+        ${paidByGift || paidByCard ? `<div style="margin-top: 1.75rem; background: #f3f6ec; padding: 1.25rem; border-radius: 8px; text-align: center; line-height: 1.6;"><strong>${paidByCard ? "Paid by card." : "Paid in full with your gift card."}</strong> Nothing more to pay: we'll get your order ready.${cardGiftLine(order)}</div>` : `
+        ${card ? `
+        <div style="margin-top: 1.75rem; background: #f3f6ec; padding: 1.25rem; border-radius: 8px; text-align: center;">
+          <div style="font-size: 0.7rem; letter-spacing: 0.18em; text-transform: uppercase; color: #85ba45; font-weight: 700;">Quickest: pay by card or Apple Pay</div>
+          <p style="margin: 0.6rem 0 0; line-height: 1.6; font-size: 0.92rem;">Pay on our secure checkout and your order is marked paid automatically. Nothing else to do.</p>
+          <a href="${hrefSafe(`${payLink}?pay=card`)}" style="display: inline-block; margin-top: 0.9rem; background: #6fa336; color: white; padding: 0.8rem 1.6rem; border-radius: 4px; text-decoration: none; font-weight: 700; font-size: 0.85rem;">Pay $${(gift ? gift.charge : order.total).toFixed(2)} by card or Apple Pay</a>
+          ${gift ? `<p style="margin: 0.7rem 0 0; line-height: 1.55; font-size: 0.85rem;">Card payments for members&rsquo; products go through a ${brand.shortName || brand.name} gift card, in whole $5 amounts: $${(gift.charge - gift.leftover).toFixed(2)} pays this order${gift.leftover > 0 ? ` and $${gift.leftover.toFixed(2)} stays on your gift card for next time` : ""}.</p>` : ""}
+          <p style="font-size: 0.72rem; color: #81858b; margin: 0.5rem 0 0;">Card, Apple Pay or Google Pay through Stripe. We never see your card number.</p>
+        </div>
+        <div style="text-align: center; color: #81858b; font-size: 0.8rem; margin: 1rem 0 0;">Or pay with Venmo or Zelle:</div>` : ""}
+        <div style="margin-top: ${card ? "0.75rem" : "1.75rem"}; background: #f3f6ec; padding: 1.25rem; border-radius: 8px;">
           <div style="font-size: 0.7rem; letter-spacing: 0.18em; text-transform: uppercase; color: #85ba45; font-weight: 700; text-align: center;">Completing your consultation &mdash; 2 steps</div>
 
           <!-- STEP 1 -->

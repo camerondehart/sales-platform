@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { brand } from "@/lib/brand";
 import GiftCardArt from "./GiftCardArt";
-import { giftMoney } from "@/lib/giftCardRules";
+import { giftMoney, giftSendLabel } from "@/lib/giftCardRules";
 import type { GiftDesign } from "@/lib/giftDesign";
 
 export type WalletCard = {
@@ -22,7 +22,7 @@ export type WalletCard = {
   redeemedAt?: number;
   link: string;
 };
-export type SentCard = { id: string; amount: number; occasion: string; toName: string; state: "awaiting" | "active" | "void"; createdAt: number; deliveredAt?: number };
+export type SentCard = { id: string; amount: number; occasion: string; toName: string; state: "awaiting" | "active" | "void"; createdAt: number; deliveredAt?: number; /** Scheduled send (waiting cards only). */ sendAt?: number; paid?: boolean };
 export type AccountCredit = { balance: number; entries: Array<{ at: number; amount: number; note: string }> };
 export type GiftData = { enabled: boolean; balance: number; cards: WalletCard[]; sent: SentCard[]; credit?: AccountCredit; canRedeem?: boolean };
 
@@ -46,7 +46,8 @@ export function markGiftsSeen(ids: string[]) {
   }
 }
 
-const sentState = (s: SentCard) => (s.state === "active" ? "Delivered" : s.state === "awaiting" ? "Waiting for payment" : "Cancelled");
+const sentState = (s: SentCard) =>
+  s.state === "active" ? "Delivered" : s.state === "awaiting" ? (s.sendAt ? `${s.paid ? "Scheduled" : "Waiting for payment, sends"} ${giftSendLabel(s.sendAt)}` : "Waiting for payment") : "Cancelled";
 
 // Account → Gift cards: balance, account credit, each card (new ones come out
 // of their envelope) with Redeem to my account, claim by code, cards sent.

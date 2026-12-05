@@ -20,6 +20,7 @@ const reply = (res, msg, model = "anthropic/claude-haiku-4.5") => {
 };
 const ghIssues = [];
 const stripeSessions = [];
+const stripeRefunds = [];
 http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
@@ -60,6 +61,24 @@ http.createServer((req, res) => {
       stripeSessions.push(s);
       return send(200, { id, url: s.url });
     }
+    // Pretend Stripe refunds: payment_intent "pi_fail…" is refused; refunds recorded for /__stripe_refunds.
+    if (req.url === "/stripe/v1/refunds" && req.method === "POST") {
+      const send = (code, obj) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+      if (req.headers["authorization"] !== "Bearer sk_test_mock") return send(401, { error: { message: "Invalid API Key" } });
+      const params = Object.fromEntries(new URLSearchParams(body));
+      const key = req.headers["idempotency-key"] || "";
+      const same = stripeRefunds.find((x) => x.key && x.key === key);
+      if (same) return send(200, { id: same.id, status: "succeeded" });
+      if (String(params.payment_intent || "").startsWith("pi_fail")) return send(400, { error: { message: "This charge can't be refunded" } });
+      const id = "re_test_" + (stripeRefunds.length + 1);
+      stripeRefunds.push({ id, key, params });
+      return send(200, { id, status: "succeeded", amount: Number(params.amount) });
+    }
+    if (req.url.startsWith("/stripe/v1/checkout/sessions/") && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ id: req.url.split("/").pop(), payment_intent: "pi_from_session" }));
+    }
+    if (req.url === "/__stripe_refunds") { res.writeHead(200); return res.end(JSON.stringify(stripeRefunds)); }
     if (req.url === "/__stripe") { res.writeHead(200); return res.end(JSON.stringify(stripeSessions)); }
     // Resend mock
     if (req.url === "/emails" && req.method === "POST") {
@@ -351,6 +370,11 @@ http.createServer((req, res) => {
       if (after && lastUser.trim() === "cards:forbidden") return reply(res, { content: "About the legality of that one…" });
       if (lastUser.trim() === "cards:mention") return reply(res, { content: "You might love **Harmony Blend Extract** for calm evenings." });
       if (lastUser.trim() === "cards:none") return reply(res, { content: "We ship within 3–5 days." });
+    }
+    // Pay by card in the chat (show_card_checkout)
+    if (lastUser.trim() === "pay:card") {
+      if (!after) return reply(res, { content: null, tool_calls: [call("show_card_checkout", {})] });
+      return reply(res, { content: "Of course, love! Tap **Pay by card** below to pay with your card, Apple Pay or Google Pay on our secure payment page." });
     }
     if (after && lastUser.startsWith("act:insights")) return reply(res, { content: "FULL::" + lastTool.content });
     if (after) return reply(res, { content: "TOOLRESULT::" + lastTool.content.slice(0, 1500) });

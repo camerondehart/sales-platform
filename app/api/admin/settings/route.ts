@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { isAdmin } from "@/lib/auth";
 import { getSettings, getSettingsForUpdate, saveSettings, DEFAULT_SETTINGS, type SiteSettings } from "@/lib/settings";
 import { audited, auditDetail } from "@/lib/audit";
+import { pacificDay } from "@/lib/periods";
 
 // Public read — always fresh.
 export const dynamic = "force-dynamic";
@@ -36,9 +37,12 @@ async function POST_handler(req: Request) {
     giftBonusStep: (v: any) => Math.min(1000, Math.max(1, Math.floor(num(v, 50, 1)))),
     giftBonusMax: (v: any) => Math.min(500, Math.round(num(v, 20, 0) * 100) / 100),
     giftCardTile: (v: any) => !!v,
+    reportEnabled: (v: any) => !!v,
+    reportEveryDays: (v: any) => ([1, 2, 3, 7].includes(Number(v)) ? Number(v) : 1),
+    reportAnchorDay: (v: any) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined),
   };
   // Saved only when sent (the dashboard's loyalty form doesn't send them).
-  const ownForms: Key[] = ["packagingOz", "giftBonusEnabled", "giftBonusPer", "giftBonusStep", "giftBonusMax", "giftCardTile"];
+  const ownForms: Key[] = ["packagingOz", "giftBonusEnabled", "giftBonusPer", "giftBonusStep", "giftBonusMax", "giftCardTile", "reportEnabled", "reportEveryDays", "reportAnchorDay"];
   type Key = keyof typeof clean;
   const keys = Object.keys(clean) as Key[];
 
@@ -73,6 +77,8 @@ async function POST_handler(req: Request) {
     if ((body.partial === true || ownForms.includes(k)) && !(k in body)) continue;
     (next as any)[k] = clean[k](body[k]);
   }
+  // Changing the report interval starts counting from today (brand.timezone).
+  if ("reportEveryDays" in body) next.reportAnchorDay = pacificDay();
   const saved = await saveSettings(next);
 
   return NextResponse.json({ ok: true, settings: saved });

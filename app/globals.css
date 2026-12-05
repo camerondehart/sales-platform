@@ -2556,6 +2556,8 @@ input[type="checkbox"], input[type="radio"] {
 .history-kicker {
   font-size: 0.64rem;
   letter-spacing: 0.2em;
+  /* Keep "Order · REF · date" clear of the round close button; it wraps instead. */
+  padding-right: 3.25rem;
 }
 .history-body { padding: var(--sp-5); }
 
@@ -2853,7 +2855,7 @@ button:focus-visible,
 }
 
 /* Pay by card / Apple Pay / Google Pay (Stripe, lib/cardPay.ts) */
-.card-pay-step { border: 2px solid #1d1f22; }
+.card-pay-step { border: 1px solid rgba(133, 186, 69, 0.55); }
 .card-pay { text-align: center; }
 .card-pay-btn {
   display: block;
@@ -2905,6 +2907,144 @@ button:focus-visible,
   color: var(--ink-soft);
 }
 .pay-or::before, .pay-or::after { content: ""; flex: 1; height: 1px; background: var(--rule-soft); }
+/* Buy now by card / Apple Pay right on each shop card and in the cart (lib/shopCard.ts).
+   A quiet sage companion to the green Add to cart. */
+.card-add.card-add-with-buy { border-radius: 0; }
+.card-buy {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0 0.45rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  background: #f3f6ec;
+  color: var(--accent-strong);
+  border: none;
+  border-top: 1px solid rgba(133, 186, 69, 0.28);
+  border-radius: 0;
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--t-fast, 0.15s) ease, color var(--t-fast, 0.15s) ease;
+}
+.card-buy:hover:not(:disabled) { background: #e8f0da; color: #5c8a2b; }
+.card-buy:disabled { opacity: 0.75; cursor: wait; font-size: 0.72rem; }
+.card-buy-main { font-weight: 700; font-size: 0.7rem; letter-spacing: 0.18em; text-transform: uppercase; }
+.card-buy-kinds { font-family: var(--font-serif); font-style: italic; font-size: 0.72rem; letter-spacing: 0.01em; color: var(--ink-soft); }
+/* Card / Apple Pay buttons:
+   soft sage, lifts a little on hover, the words then a small icon area (one line, or two centred lines when narrow). */
+.buy-alt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  background: linear-gradient(180deg, #f8fbf2 0%, #ecf3e0 100%);
+  color: var(--accent-strong);
+  border: 1px solid rgba(133, 186, 69, 0.6);
+  border-radius: var(--r-md, 6px);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 2px 8px rgba(92, 138, 43, 0.12);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: background var(--t-fast, 0.15s) ease, border-color var(--t-fast, 0.15s) ease,
+    box-shadow var(--t-fast, 0.15s) ease, transform var(--t-fast, 0.15s) ease;
+}
+.buy-alt:hover:not(:disabled) {
+  background: linear-gradient(180deg, #f3f8ea 0%, #e2edd1 100%);
+  border-color: var(--green);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 6px 16px rgba(92, 138, 43, 0.2);
+  transform: translateY(-1px);
+}
+.buy-alt:active:not(:disabled) { transform: translateY(0); box-shadow: 0 1px 4px rgba(92, 138, 43, 0.16); }
+.buy-alt:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.buy-alt:disabled { opacity: 0.7; cursor: wait; }
+.buy-alt .card-buy-main { font-size: 0.78rem; letter-spacing: 0.14em; }
+.buy-alt .card-buy-kinds { font-size: 0.8rem; }
+/* The icon area: card, Apple Pay, Google Pay as three small white chips (PayMarks.tsx). */
+.pay-marks { display: inline-flex; align-items: center; gap: 0.3rem; flex: none; }
+.pay-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.12rem;
+  height: 1.55rem;
+  min-width: 2.1rem;
+  padding: 0 0.4rem;
+  background: #fff;
+  color: #1d1f22;
+  border: 1px solid rgba(29, 31, 34, 0.14);
+  border-radius: 5px;
+  box-shadow: 0 1px 2px rgba(29, 31, 34, 0.08);
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  font-weight: 600;
+  font-style: normal;
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1;
+}
+.pay-mark svg { display: block; flex: none; }
+.pay-mark-card { color: var(--accent-strong); }
+.pay-mark-apple svg { margin-top: -1px; }
+.pay-mark-google b {
+  font-weight: 700;
+  font-size: 0.74rem;
+  background: conic-gradient(from -45deg, #ea4335 0 25%, #4285f4 0 50%, #34a853 0 75%, #fbbc05 0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.modal-buy { margin-top: 0.7rem; }
+.pay-back-shop { display: block; max-width: 280px; margin: 1.5rem auto 0; text-align: center; text-decoration: none; }
+a.card-buy { text-decoration: none; text-align: center; }
+.gift-buy-card { margin-top: 0.4rem; }
+/* Card first, then "or", then Checkout. */
+.cart-buy { margin-top: 0; }
+.cart-drawer-foot .pay-or { margin: 0.85rem 0; }
+/* With Pay now under it, Checkout spans the drawer too so the two line up. */
+.cart-drawer-foot:has(.cart-buy) .submit { width: 100%; }
+.card-buy-error { font-size: 0.75rem; line-height: 1.4; color: #9b2f1d; padding: 0.45rem 0.6rem; text-align: center; }
+@media (max-width: 640px) {
+  .grid:not(.grid-one-up) .card-buy { padding: 0.5rem 0.4rem; flex-direction: column; align-items: center; gap: 0; }
+  .grid:not(.grid-one-up) .card-buy-main { font-size: 0.62rem; letter-spacing: 0.08em; }
+  .grid:not(.grid-one-up) .card-buy-kinds { font-size: 0.64rem; }
+}
+
+/* Pay by card for a member order, through a gift card rounded up to $5 (lib/cardGift.ts). */
+.card-gift-note {
+  margin-top: 0.6rem;
+  padding: 0.7rem 0.85rem;
+  background: #f3f6ec;
+  border: 1px solid rgba(133, 186, 69, 0.3);
+  border-radius: var(--r-md, 6px);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink);
+  text-align: left;
+  font-style: normal;
+}
+.card-gift-note strong { color: var(--accent-strong); }
+/* The gift card bought by card, shown inside the order it paid (lib/cardGiftView.ts). */
+.rem-chip.card-gift-chip { background: rgba(133, 186, 69, 0.16); color: var(--accent-strong); }
+.card-gift-trail {
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 1rem 0.8rem;
+  border: 1px solid rgba(133, 186, 69, 0.45);
+  border-left: 3px solid var(--green);
+  border-radius: 6px;
+  background: rgba(133, 186, 69, 0.07);
+  font-size: 0.88rem;
+}
+.card-gift-trail-head { font-weight: 700; color: var(--accent-strong); margin-bottom: 0.35rem; }
+.card-gift-trail-row { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.18rem 0; color: var(--ink-soft); }
+.card-gift-trail-left { color: inherit; font-weight: 600; border-top: 1px dashed rgba(133, 186, 69, 0.45); margin-top: 0.25rem; padding-top: 0.4rem; }
+.card-gift-trail-note { margin-top: 0.45rem; font-size: 0.78rem; color: var(--ink-soft); }
+.card-gift-trail-open { background: none; border: none; padding: 0; font: inherit; color: var(--accent-strong); text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+.card-gift-trail-member { margin: 0.6rem 0 0; }
+.card-pay-step.card-pay-step-gift { border-color: rgba(133, 186, 69, 0.55); }
 .checkout-card-pay { margin-top: 1.25rem; text-align: left; font-style: normal; font-family: var(--font-sans); }
 .checkout-card-pay .card-pay-note, .checkout-card-pay .card-pay-kinds { justify-content: center; text-align: center; }
 
@@ -3759,6 +3899,30 @@ input:focus, textarea:focus, select:focus {
   transition: background 0.2s ease, transform 0.15s ease;
 }
 .my-order-pay:hover { background: var(--accent-strong); transform: translateY(-1px); }
+/* Member cancels an unpaid order (switch member_cancel): quiet outline, then a confirm step. */
+.my-order-cancel, .my-order-cancel-no, .my-order-cancel-yes {
+  display: inline-block;
+  margin-top: 0.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  background: transparent;
+  color: var(--ink-soft);
+  border: 1px solid rgba(120, 110, 95, 0.35);
+}
+.my-order-pay + .my-order-cancel { margin-left: 0.6rem; }
+.my-order-cancel:hover, .my-order-cancel-no:hover { color: var(--ink); border-color: rgba(120, 110, 95, 0.6); }
+.my-order-confirm { margin-top: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 8px; background: #fbf3ef; border: 1px solid #e8cfc4; }
+.my-order-confirm-q { font-size: 0.88rem; line-height: 1.45; color: #6b3b2c; }
+.my-order-confirm-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.my-order-cancel-yes { background: #b5543b; border-color: #b5543b; color: #fff; }
+.my-order-cancel-yes:hover { background: #9b4430; }
+.my-order-cancel-yes:disabled, .my-order-cancel-no:disabled { opacity: 0.6; cursor: default; }
 
 /* =========================================================
    Product description typography — no more text blocks
@@ -10324,6 +10488,11 @@ html[data-admin-theme="dark"] .dc-chip.members { background: rgba(166, 213, 95, 
 .gift-amount small { display: block; font-weight: 400; font-size: 0.68rem; opacity: 0.85; }
 .gift-custom { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.6rem; font-size: 0.9rem; color: var(--ink-soft); }
 .gift-custom input { max-width: 7rem; }
+.gift-when-pick { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.gift-when-row { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.gift-when-row input[type="date"] { flex: 1 1 10rem; min-width: 0; }
+.gift-when-row select { flex: 0 1 8rem; }
+.gift-when .gift-design-hint, .gift-when .gift-error { margin-top: 0.45rem; }
 .gift-count { text-align: right; font-size: 0.75rem; color: var(--ink-faint); margin-top: 0.2rem; }
 .gift-summary { border-top: 1px solid var(--rule-soft); padding-top: 1rem; display: flex; flex-direction: column; gap: 0.35rem; }
 .gift-summary .pay-item { display: flex; justify-content: space-between; }
@@ -10895,6 +11064,7 @@ html[data-night] body {
   .msel-search,
   .nav-pill,
   .pay-card,
+  .pay-mark,
   .pay-shell,
   .pay-step,
   .pqr-code,
@@ -11036,3 +11206,97 @@ a.card-add { display: block; text-align: center; text-decoration: none; }
 .sw-hint { font-size: 0.72rem; color: var(--ink-soft); margin: 0.35rem 0 0; }
 .sw-undo { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-top: 0.5rem; font-size: 0.8rem; color: var(--ink-soft); }
 @media (prefers-reduced-motion: reduce) { .sw-top { transition: none; } }
+
+/* Settings → Email data export: report on/off + how often. */
+.report-schedule { margin: 0 0 1.25rem; }
+.report-schedule .report-every { flex: 0 0 auto; min-width: 9.5rem; padding: 0.45rem 0.6rem; border-radius: 6px; font: inherit; font-size: 0.88rem; }
+.report-schedule .report-msg { display: block; margin-top: 0.4rem; font-size: 0.85rem; color: var(--ink-soft); }
+
+/* The Concierge's Pay by card button (show_card_checkout). */
+.as-pay { margin-top: 0.55rem; max-width: 340px; }
+.as-pay .buy-alt { width: 100%; }
+.as-pay .card-pay { margin: 0; }
+.as-pay-kicker { font-size: 0.72rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 0.35rem; }
+.as-pay-empty { font-size: 0.8rem; color: var(--ink-soft); }
+/* Refunds in the order window + member history, and the cancel choice (app/admin/RefundBox.tsx). */
+.refund-box {
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 1rem 0.85rem;
+  border: 1px solid var(--rule-soft);
+  border-radius: 6px;
+  font-size: 0.88rem;
+}
+.refund-head { font-weight: 700; color: var(--accent-strong); margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.35rem; }
+.refund-sum { color: var(--ink-soft); line-height: 1.5; }
+.refund-trail { list-style: none; margin: 0.5rem 0 0; padding: 0; border-top: 1px dashed var(--rule-soft); }
+.refund-trail li { display: flex; justify-content: space-between; gap: 0.75rem; padding: 0.35rem 0; border-bottom: 1px dashed var(--rule-soft); }
+.refund-trail li em { color: var(--ink-soft); font-style: normal; }
+.refund-trail li strong { white-space: nowrap; color: #b4532a; }
+.refund-open, .refund-go, .refund-yes {
+  margin-top: 0.6rem;
+  padding: 0.5rem 0.95rem;
+  border-radius: 4px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.refund-open { border: 1px solid var(--accent-strong); background: transparent; color: var(--accent-strong); }
+.refund-go { border: 1px solid var(--accent-strong); background: var(--accent-strong); color: #fff; }
+.refund-yes { border: 1px solid #b4532a; background: #b4532a; color: #fff; }
+.refund-go:disabled, .refund-yes:disabled { opacity: 0.5; cursor: default; }
+.refund-form { display: grid; gap: 0.6rem; margin-top: 0.6rem; }
+.refund-form label { display: grid; gap: 0.25rem; font-weight: 600; }
+.refund-form label small { font-weight: 400; color: var(--ink-soft); }
+.refund-form input { padding: 0.5rem 0.7rem; border: 1px solid var(--rule-soft); border-radius: 4px; font: inherit; background: var(--white); color: inherit; max-width: 22rem; }
+.refund-actions { display: flex; align-items: center; gap: 0.9rem; flex-wrap: wrap; }
+.refund-actions .ap-linkbtn { margin-top: 0.6rem; }
+.refund-confirm { margin-top: 0.6rem; padding: 0.7rem 0.85rem; border-radius: 6px; border: 1px solid rgba(180, 83, 42, 0.45); background: rgba(180, 83, 42, 0.07); }
+.refund-confirm p { margin: 0; line-height: 1.5; }
+.refund-why { margin-top: 0.45rem; font-size: 0.8rem; color: var(--ink-soft); }
+.refund-ok { margin-top: 0.5rem; color: var(--accent-strong); font-weight: 600; }
+.refund-err { margin-top: 0.5rem; color: #b4532a; font-weight: 600; }
+.card-pay-refund { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-top: 0.3rem; font-size: 0.85rem; color: var(--ink-soft); }
+.card-pay-refund .refund-open { margin-top: 0; padding: 0.35rem 0.8rem; }
+.cancel-choice { max-width: 560px; }
+.cancel-choice-options { display: grid; gap: 0.7rem; }
+.cancel-choice-opt {
+  display: grid;
+  gap: 0.3rem;
+  text-align: left;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--rule-soft);
+  border-radius: 8px;
+  background: var(--white);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cancel-choice-opt strong { display: flex; align-items: center; gap: 0.4rem; color: var(--accent-strong); font-size: 1rem; }
+.cancel-choice-opt span { font-size: 0.86rem; color: var(--ink-soft); line-height: 1.45; }
+.cancel-choice-opt:hover:not(:disabled) { border-color: var(--accent-strong); }
+.cancel-choice-opt:disabled { opacity: 0.55; cursor: default; }
+.cancel-choice-options > .ap-linkbtn { justify-self: start; }
+
+.cancel-choice .history-name { padding-right: 2.75rem; }
+
+/* Member History → Gift cards & credit, Edit balance */
+.mgc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.mgc-main { flex: 1; min-width: 0; }
+.mgc-main code { font-size: 0.9em; }
+.mgc-void { opacity: 0.6; }
+.mgc-note { font-size: 0.85rem; color: var(--ink-soft); margin-bottom: 0.6rem; }
+.mgc-edit { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; padding-top: 0.65rem; border-top: 1px dashed var(--rule-soft); }
+.mgc-modes { display: inline-flex; border: 1px solid var(--rule); border-radius: 999px; overflow: hidden; flex: 0 0 auto; }
+.mgc-modes button { background: none; border: none; padding: 0.35rem 0.85rem; font: inherit; font-size: 0.85rem; color: var(--ink-soft); cursor: pointer; }
+.mgc-modes button.on { background: var(--green); color: var(--white); }
+.mgc-amount { display: flex; align-items: center; gap: 0.3rem; font-size: 0.9rem; }
+.mgc-amount input { width: 7rem; font-size: 16px; }
+.mgc-edit { min-width: 0; box-sizing: border-box; }
+.mgc-edit > * { max-width: 100%; box-sizing: border-box; }
+.mgc-reason { flex: 1; min-width: 12rem; font-size: 16px; width: auto; }
+.mgc-hint { flex-basis: 100%; font-size: 0.82rem; color: var(--ink-soft); }
+.mgc-confirm { flex-basis: 100%; font-size: 0.92rem; line-height: 1.5; }
+.mgc-btns { display: flex; gap: 0.6rem; align-items: center; flex-basis: 100%; }
+.mgc-btns .submit { width: auto; padding: 0.45rem 1rem; margin: 0; }
+.mgc-done { font-size: 0.88rem; color: var(--mint); margin-bottom: 1.25rem; }
+@media (max-width: 600px) { .mgc-main { flex-basis: 100%; } .mgc-reason { min-width: 0; flex: 1 1 100%; width: 100%; } }

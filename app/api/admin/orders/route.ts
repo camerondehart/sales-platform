@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { isAdmin } from "@/lib/auth";
+import { adminActor, isAdmin } from "@/lib/auth";
 import { getOrders, getOrderById, updateOrder, type OrderStatus } from "@/lib/orders";
 
 import { syncOrderPoints } from "@/lib/loyalty";
 import { giftCardsFollowStatus, siteUrlFrom } from "@/lib/giftCardDelivery";
 import { normalizeStatus } from "@/lib/orderStatus";
-import { audited, auditDetail } from "@/lib/audit";
+import { audited, auditDetail, auditSystem } from "@/lib/audit";
+import { issueRefund, refundPlan } from "@/lib/refunds";
 import { returnStock, takeStock } from "@/lib/stock";
 import { venmoLinks, offsiteSales } from "@/lib/venmoInbox";
 
@@ -34,7 +35,7 @@ async function PATCH_handler(req: Request) {
   if (!(await isAdmin())) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  const { id, status } = await req.json();
+  const { id, status, money } = await req.json();
   if (!id || !status || !VALID_STATUSES.includes(status)) {
     return NextResponse.json({ error: "invalid_fields" }, { status: 400 });
   }
@@ -112,8 +113,36 @@ async function PATCH_handler(req: Request) {
     console.error("[orders] gift cards", err);
     gift = { spentWarning: "The gift cards on this order couldn't be updated. Try again in a minute." };
   }
+  // Cancel choice: a member order paid by card through a gift
+  // card. "credit" (default, as before) = its part is back on their gift card;
+  // "refund" = what's still unspent on that card goes back to their card through
+  // Stripe and the card is voided, never both.
+  let refundNote: string | undefined;
+  let refunded: number | undefined;
+  if (nextStatus === "cancelled" && existing?.status !== "cancelled" && money === "refund" && existing?.paidByCard?.giftCard && !existing.giftCardOrder && !gift.spentWarning) {
+    const plan = await refundPlan(id).catch(() => null);
+    const left = plan ? Math.round((plan.charged - plan.refunded) * 100) / 100 : 0;
+    if (!plan || plan.kind !== "card" || !(plan.max > 0)) {
+      refundNote = `The order is cancelled, but nothing could be refunded: ${plan?.why || "the card payment wasn't found"}. What's left stays on their gift card.`;
+    } else {
+      const r = await issueRefund({ orderId: id, amount: plan.max, reason: "Order cancelled", by: await adminActor(), onCancel: true });
+      if (r.ok) {
+        refunded = r.refund.amount;
+        const kept = Math.round((left - r.refund.amount) * 100) / 100;
+        refundNote = `Cancelled and refunded $${r.refund.amount.toFixed(2)} to their card. The gift card is now empty and voided.${kept > 0 ? ` $${kept.toFixed(2)} of the card was already spent on other orders, so that part wasn't refunded.` : ""}${r.emailed ? " They've been emailed." : " The refund email didn't send."}`;
+        await auditSystem({ action: "order.refund", actor: await adminActor(), actorType: "admin", source: "human", targetType: "order", targetId: id, ok: true, after: { amount: r.refund.amount, method: "card", stripeId: r.refund.stripeId, chargeOrder: r.plan.chargeId, onCancel: true, emailed: r.emailed }, note: r.note }).catch(() => {});
+      } else {
+        refundNote = `The order is cancelled, but the refund didn't go through: ${r.error} The money is back on their gift card instead; you can refund it from the order later.`;
+        await auditSystem({ action: "order.refund", actor: await adminActor(), actorType: "admin", source: "human", targetType: "order", targetId: id, ok: false, after: { amount: plan.max, onCancel: true }, note: r.error }).catch(() => {});
+      }
+    }
+    auditDetail({ after: { status: nextStatus, money: "refund", ...(refunded ? { refunded } : {}) } });
+  } else if (nextStatus === "cancelled" && existing?.paidByCard?.giftCard && !existing.giftCardOrder) {
+    auditDetail({ after: { status: nextStatus, money: "credit", ...(gift.returned ? { giftCards: gift } : {}) } });
+  }
+
   const shown = order.giftCardOrder && gift.delivered && order.status === "paid" ? { ...order, status: "completed" as const } : order;
-  return NextResponse.json({ ok: true, order: shown, ...(gift.spentWarning ? { warning: gift.spentWarning } : {}), ...(gift.delivered ? { giftCardsDelivered: gift.delivered } : {}) });
+  return NextResponse.json({ ok: true, order: shown, ...(refundNote ? { refundNote } : {}), ...(refunded ? { refunded } : {}), ...(gift.spentWarning ? { warning: gift.spentWarning } : {}), ...(gift.delivered ? { giftCardsDelivered: gift.delivered } : {}) });
 }
 
 // One audit-log entry per request (see lib/audit.ts).

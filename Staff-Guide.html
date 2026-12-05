@@ -1217,7 +1217,8 @@ Everything here works with the <strong>Ambassador pages</strong> switch off, so 
 <ul>
 <li>A 🎁 <strong>Gift cards</strong> button in the members’ shop header opens the gift card page.</li>
 <li>Products tab → tick <em>Show gift cards in both shops as a product box</em> to add a Gift card box to the members’ shop and the public shop (not ambassador pages). Visitors who aren’t members can buy too: they add their own name and email, get no bonus credit and no Other design, and pay with the link we email them.</li>
-<li>They pick an occasion, an amount ($25, $50, $100, $150, $200, or their own from $10 to $500), who it’s for (name + email) and an optional note.</li>
+<li>They pick an occasion, an amount ($25, $50, $100, $150, $200, $250, $300, $500, or their own from $10 to $1,000), who it’s for (name + email) and an optional note.</li>
+<li>They can also <strong>pick a date</strong> (and hour, {{TZ}} time) to send it. Once paid, the card waits until then and goes out by itself. In <em>Settings → Gift cards</em> a waiting card shows <em>Paid · scheduled</em> with <kbd>Send now</kbd> and <kbd>Change date</kbd>.</li>
 <li>With the switch <strong>Custom gift card designs</strong> on, there’s a fifth choice, <strong>Other</strong>: they describe the occasion and what they’d like on it (“Dad’s retirement, a happy fish and dominoes”), can add their own words for the front (up to 28 letters), and press <kbd>Design my card</kbd>. A painting animation plays while the Concierge draws it, and the card appears in the same style as the house cards. Swearing and cheeky jokes are fine; anything illegal (threats, anything sexual involving minors, selling drugs, someone’s private numbers) gets a polite “can’t paint that one”. They can try again (a few times per half hour). The design is saved with the card, so the recipient’s email, card page and account all show it. It uses the Concierge’s main model (Assistant → Model &amp; access) and counts in Usage &amp; spend; if the model is slow or off, or the monthly limit is reached, the card is made from their words without it.</li>
 <li>They see their bonus credit (if any) and pay with Venmo or Zelle like a normal order.</li>
 <li>In <strong>Account → Gift cards</strong> they see cards they’ve received, cards they’ve sent, and a <em>Have a code?</em> box to add a card by its code.</li>
@@ -1249,13 +1250,25 @@ A customer tapping “I’ve paid” never sends a card. Check the money landed 
 <tr><td><kbd>Void</kbd></td><td>Stops the card. Whatever was left can’t be spent after this.</td></tr>
 </table>
 
+<p><strong>From the member.</strong> Members → <kbd>History</kbd> also has <strong>Gift cards &amp; credit</strong>: that member’s account credit and every card they hold, with what’s left. <kbd>Edit balance</kbd> there lets you <em>Set to</em> a new balance, <em>Add</em> or <em>Take off</em> an amount, with an optional reason. Press <kbd>Review</kbd>, check the before and after, then <kbd>Confirm change</kbd>. It never goes below $0, void cards can’t be changed, and it goes in the Activity log like any other edit. A member with no account credit yet has <kbd>Add credit…</kbd> to give them some.</p>
+
 <h3>Cancelling a gift card order</h3>
 <ul>
 <li><strong>Nothing spent yet:</strong> set the order to Cancelled and its cards are voided.</li>
 <li><strong>Some of it already spent:</strong> the cards are still voided, and what’s left on them is <strong>frozen</strong> so it can’t be spent. A message tells you what was spent and how much to refund (what they paid, minus what was already spent).</li>
 <li><strong>Changed your mind?</strong> Set the order back to Paid or Completed and the cards, frozen balances included, come back.</li>
 </ul>
-<p>The site never moves money: any refund goes back by Venmo or Zelle by hand.</p>
+<p>Venmo, Zelle and cash refunds go back by hand. Card payments can be refunded from the order: see <strong>Refunds</strong> below.</p>
+
+<h3>Refunds</h3>
+<p>Open the order (or the member's history, under <strong>Card payments</strong>, and press <kbd>Refund…</kbd>). The order window has a <strong>Refunds</strong> box with everything refunded so far.</p>
+<ul>
+<li><strong>Paid by card:</strong> press <kbd>Refund to card…</kbd>, type the amount (the whole charge is filled in; type less for a partial refund) and an optional reason, then <kbd>Review refund</kbd> and <kbd>Yes, refund</kbd>. The money goes back to the same card through Stripe and the customer gets an email. You can never refund more than was charged.</li>
+<li><strong>Gift card bought by card:</strong> the refund comes off what's still unspent on the card first, so the same money can't be spent and refunded. What was already spent elsewhere can't be refunded.</li>
+<li><strong>Paid by Venmo, Zelle or cash:</strong> refund it there yourself, then press <kbd>Note a refund made off-site…</kbd> so the order shows it. No money moves from the site.</li>
+<li><strong>Cancelling a member order paid by card through a gift card:</strong> a popup asks what to do with the money. <kbd>Keep it on their gift card</kbd> puts it back on the gift card in their account. <kbd>Refund to their card</kbd> sends what's still unspent on that gift card back to their card and voids the card.</li>
+</ul>
+<p>Refunds don't change revenue figures or loyalty points; cancelling still does what it always did.</p>
 
 <h3>Good to know</h3>
 <ul>
@@ -1831,7 +1844,7 @@ Payment links opened inside some email preview windows hang, because those windo
 <p class="faq-a">Click <strong>Edit</strong> on the event and change it there. Never delete it and build a new one, because that loses everyone who already signed up. After saving, open <strong>Registrations</strong> and message the people on the list, since the site does not tell them automatically.</p>
 
 <p class="faq-q">I need to cancel an order.</p>
-<p class="faq-a">Open it and set status to Cancelled. If they already paid, refund through Venmo or Zelle directly — the site can't move money. For a gift card order, see <a href="#tab-giftcards">Gift cards → Cancelling</a>: the site tells you how much to refund if some was already spent.</p>
+<p class="faq-a">Open it and set status to Cancelled. If they paid by card, use the order's <strong>Refunds</strong> box (or the popup, for card through a gift card). If they paid by Venmo or Zelle, refund there directly and note it in the Refunds box. For a gift card order, see <a href="#tab-giftcards">Gift cards → Cancelling</a>: the site tells you how much to refund if some was already spent.</p>
 
 <p class="faq-q">A product says “Currently restocking” but we have it.</p>
 <p class="faq-a">Its stock count is 0. Products → Stock counts, type the real number, press Save. To stop counting a product, clear its box.</p>
@@ -1843,7 +1856,7 @@ Payment links opened inside some email preview windows hang, because those windo
 <p class="faq-a">It only goes out once the payment is confirmed. Open the order: if it's still Pending payment, check the money landed, then confirm the Venmo / Zelle match or set it to Paid. If it was sent, find the card in Settings → Gift cards and check the recipient's email; they can also add it with the code under Account → Gift cards.</p>
 
 <p class="faq-q">A gift card balance is wrong.</p>
-<p class="faq-a">Settings → Gift cards, search for the card, press <kbd>Edit balance</kbd>, type the right amount and a reason. It's recorded in the Activity log.</p>
+<p class="faq-a">Settings → Gift cards, search for the card, press <kbd>Edit balance</kbd>, type the right amount and a reason. Or open the member’s <kbd>History</kbd> and use <kbd>Edit balance</kbd> under Gift cards &amp; credit. It's recorded in the Activity log.</p>
 
 <p class="faq-q">The Concierge voice keeps stopping mid-answer in conversation mode.</p>
 <p class="faq-a">It thinks you're talking over it. Usually it's background noise or the speaker being loud. Use headphones or move somewhere quieter, or untick Conversation mode and use ▶ Listen.</p>

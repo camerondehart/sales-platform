@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { brand } from "@/lib/brand";
+import PayMarks from "@/app/components/PayMarks";
 import GiftCardArt, { GiftCardIdle, GiftCardPainting } from "@/app/components/GiftCardArt";
+import { addDays, pacificDay } from "@/lib/periods";
 import { DESIGN_LINE_MAX, DESIGN_PROMPT_MAX, type GiftDesign } from "@/lib/giftDesign";
 import {
   GIFT_AMOUNTS,
@@ -10,8 +12,13 @@ import {
   GIFT_MIN,
   GIFT_NOTE_MAX,
   GIFT_OCCASIONS,
+  GIFT_SCHEDULE_MAX_DAYS,
+  GIFT_SEND_DEFAULT_TIME,
+  GIFT_SEND_TIMES,
   giftBonusFor,
   giftMoney,
+  giftSendLabel,
+  validSendAt,
   type GiftBonusRule,
   type GiftOccasion,
 } from "@/lib/giftCardRules";
@@ -23,7 +30,7 @@ const MIN_PAINT_MS = 1600;
  * `guest`: a public visitor (not a signed-in member) buying from the public shop
  * They add their own name + email; no bonus, no custom designs.
  */
-export default function GiftCardsClient({ userName, bonus, designer = false, guest = false }: { userName: string; bonus: GiftBonusRule; designer?: boolean; guest?: boolean }) {
+export default function GiftCardsClient({ userName, bonus, designer = false, guest = false, cardPay = false }: { userName: string; bonus: GiftBonusRule; designer?: boolean; guest?: boolean; /** Buy now by card / Apple Pay (card_payments switch). */ cardPay?: boolean }) {
   const [occasion, setOccasion] = useState<GiftOccasion>("holidays");
   const [preset, setPreset] = useState<number | null>(50);
   const [custom, setCustom] = useState("");
@@ -32,7 +39,13 @@ export default function GiftCardsClient({ userName, bonus, designer = false, gue
   const [fromName, setFromName] = useState(userName.split(" ")[0] || userName);
   const [note, setNote] = useState("");
   const [buyerEmail, setBuyerEmail] = useState("");
+  // Scheduled send: blank = sent as soon as payment is confirmed.
+  const [later, setLater] = useState(false);
+  const [sendDate, setSendDate] = useState("");
+  const [sendTime, setSendTime] = useState(GIFT_SEND_DEFAULT_TIME);
   const [busy, setBusy] = useState(false);
+  /** Which button sent the form: Buy now by card goes straight to Stripe after saving the order. */
+  const [viaCard, setViaCard] = useState(false);
   const [error, setError] = useState("");
   // "Other": the buyer describes it, the Concierge designs it.
   const [idea, setIdea] = useState("");
@@ -79,7 +92,10 @@ export default function GiftCardsClient({ userName, bonus, designer = false, gue
     setPainting(false);
   }
 
-  const [done, setDone] = useState<null | { ref: string; total: number; bonus: number; emailed: boolean; payLink: string }>(null);
+  const [done, setDone] = useState<null | { ref: string; total: number; bonus: number; emailed: boolean; payLink: string; sendAt?: number }>(null);
+  const today = pacificDay();
+  const sendLocal = later && sendDate ? `${sendDate}T${sendTime}` : "";
+  const sendCheck = sendLocal ? validSendAt(sendLocal) : null;
 
   const customNum = custom.trim() ? Number(custom) : NaN;
   const amount = preset ?? (Number.isInteger(customNum) ? customNum : 0);
@@ -97,17 +113,35 @@ export default function GiftCardsClient({ userName, bonus, designer = false, gue
       setError("Design your card first: describe it and press Design my card.");
       return;
     }
+    if (later && !sendCheck) {
+      setError("Pick the date to send the card, or untick Send it later.");
+      return;
+    }
+    if (sendCheck && !sendCheck.ok) {
+      setError(sendCheck.error);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const res = await fetch("/api/gift-cards", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "buy", amount, occasion, toName, toEmail, fromName, note, ...(guest ? { buyerEmail } : {}), ...(isCustom && shown ? { design: shown } : {}) }),
+        body: JSON.stringify({ action: "buy", amount, occasion, toName, toEmail, fromName, note, ...(guest ? { buyerEmail } : {}), ...(isCustom && shown ? { design: shown } : {}), ...(sendLocal ? { sendAt: sendLocal } : {}) }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "Something went wrong. Please try again.");
-      setDone({ ref: d.ref, total: d.total, bonus: d.bonus || 0, emailed: !!d.emailed, payLink: d.payLink });
+      // Buy now by card / Apple Pay: straight to Stripe's payment page; the card is sent once Stripe confirms.
+      const token = typeof d.payLink === "string" ? d.payLink.split("/pay/")[1] : "";
+      if (viaCard && token) {
+        const r = await fetch("/api/pay/card", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+        const c = await r.json().catch(() => ({}));
+        if (r.ok && c.url) {
+          window.location.href = c.url;
+          return;
+        }
+      }
+      setDone({ ref: d.ref, total: d.total, bonus: d.bonus || 0, emailed: !!d.emailed, payLink: d.payLink, sendAt: typeof d.sendAt === "number" ? d.sendAt : undefined });
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error. Please try again.");
@@ -169,12 +203,21 @@ export default function GiftCardsClient({ userName, bonus, designer = false, gue
                   : done.emailed ? "We've emailed you how to pay with Venmo or Zelle." : "We'll email you how to pay with Venmo or Zelle shortly."}
               </p>
               <p>
-                As soon as we&apos;ve confirmed your payment, the card goes to {toName.trim()} by email and into their account
-                {done.bonus > 0 ? `, and your ${giftMoney(done.bonus)} bonus credit lands in yours` : ""}.
+                {done.sendAt ? (
+                  <>
+                    The card goes to {toName.trim()} by email and into their account on <strong>{giftSendLabel(done.sendAt)}</strong> ({brand.timezoneLabel}), once we&apos;ve confirmed your payment
+                    {done.bonus > 0 ? `. Your ${giftMoney(done.bonus)} bonus credit lands in your account as soon as you've paid` : ""}.
+                  </>
+                ) : (
+                  <>
+                    As soon as we&apos;ve confirmed your payment, the card goes to {toName.trim()} by email and into their account
+                    {done.bonus > 0 ? `, and your ${giftMoney(done.bonus)} bonus credit lands in yours` : ""}.
+                  </>
+                )}
               </p>
               <div style={{ display: "flex", gap: "0.6rem", justifyContent: "center", flexWrap: "wrap", marginTop: "1.2rem" }}>
                 <a className="gift-btn" href={done.payLink}>Pay now</a>
-                <button type="button" className="gift-btn" style={{ background: "var(--ink-soft)" }} onClick={() => { setDone(null); setToName(""); setToEmail(""); setNote(""); }}>
+                <button type="button" className="gift-btn" style={{ background: "var(--ink-soft)" }} onClick={() => { setDone(null); setToName(""); setToEmail(""); setNote(""); setLater(false); setSendDate(""); }}>
                   Send another
                 </button>
               </div>
@@ -269,18 +312,55 @@ export default function GiftCardsClient({ userName, bonus, designer = false, gue
                 <div className="gift-count">{note.length}/{GIFT_NOTE_MAX}</div>
               </div>
 
+              <div className="field gift-when">
+                <label>When to send it</label>
+                <div className="gift-when-pick" role="radiogroup" aria-label="When to send it">
+                  <button type="button" role="radio" aria-checked={!later} className={`gift-amount${!later ? " active" : ""}`} onClick={() => setLater(false)}>As soon as it&apos;s paid</button>
+                  <button type="button" role="radio" aria-checked={later} className={`gift-amount${later ? " active" : ""}`} onClick={() => { setLater(true); if (!sendDate) setSendDate(addDays(today, 1)); }}>Pick a date</button>
+                </div>
+                {later && (
+                  <div className="gift-when-row">
+                    <input type="date" aria-label="Send date" value={sendDate} min={today} max={addDays(today, GIFT_SCHEDULE_MAX_DAYS)} onChange={(e) => setSendDate(e.target.value)} required />
+                    <select aria-label="Send time" value={sendTime} onChange={(e) => setSendTime(e.target.value)}>
+                      {GIFT_SEND_TIMES.map((t) => {
+                        const h = Number(t.slice(0, 2));
+                        return <option key={t} value={t}>{`${h % 12 || 12}:00 ${h < 12 ? "AM" : "PM"}`}</option>;
+                      })}
+                    </select>
+                  </div>
+                )}
+                {later && sendCheck && (
+                  <div className={sendCheck.ok ? "gift-design-hint" : "gift-error"}>
+                    {sendCheck.ok ? `We'll email it to ${toName.trim() || "them"} on ${giftSendLabel(sendCheck.at)}, ${brand.timezoneLabel} time.` : sendCheck.error}
+                  </div>
+                )}
+              </div>
+
               <div className="gift-summary">
                 <div className="pay-item"><span>Gift card</span><span>{amountOk ? giftMoney(amount) : "—"}</span></div>
                 {extra > 0 && <div className="pay-item gift-bonus-line"><span>Your bonus credit</span><span>+{giftMoney(extra)}</span></div>}
                 <div className="pay-item pay-total"><span>You pay</span><span>{amountOk ? giftMoney(amount) : "—"}</span></div>
               </div>
 
-              <button type="submit" className="submit" disabled={busy || !amountOk || (isCustom && (!shown || painting))}>
-                {busy ? "Saving…" : `Continue to payment · ${amountOk ? giftMoney(amount) : ""}`}
+              {cardPay && (
+                <button type="submit" className="buy-alt gift-buy-card" onClick={() => setViaCard(true)} disabled={busy || !amountOk || (isCustom && (!shown || painting))}>
+                  {busy && viaCard ? (
+                    "Opening secure checkout…"
+                  ) : (
+                    <>
+                      <span className="card-buy-main">Buy now · {amountOk ? giftMoney(amount) : ""}</span>
+                      <PayMarks />
+                    </>
+                  )}
+                </button>
+              )}
+              {cardPay && <div className="pay-or">or</div>}
+              <button type="submit" className="submit" onClick={() => setViaCard(false)} disabled={busy || !amountOk || (isCustom && (!shown || painting))}>
+                {busy && !viaCard ? "Saving…" : cardPay ? "Pay by Venmo or Zelle" : `Continue to payment · ${amountOk ? giftMoney(amount) : ""}`}
               </button>
               {error && <div className="gift-error">{error}</div>}
               <p className="gift-small-print">
-                {guest ? "You'll get a link to pay, like any order." : "You'll pay by Venmo or Zelle, like any order."} The card is sent once we&apos;ve confirmed your payment
+                {cardPay ? "Pay now by card or Apple Pay, or by Venmo or Zelle like any order." : guest ? "You'll get a link to pay, like any order." : "You'll pay by Venmo or Zelle, like any order."} The card is sent once we&apos;ve confirmed your payment{later ? " (on the date you picked, or right after if payment comes later)" : ""}
                 {extra > 0 ? ", and your bonus credit is added to your account at the same time" : ""}. Gift cards never expire and are spent in {brand.members}&apos;s members&apos; shop
                 {guest ? "; the card's page lets them sign in or request membership." : "."}
               </p>

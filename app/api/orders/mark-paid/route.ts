@@ -4,7 +4,7 @@ import { Resend } from "resend";
 import { getOrderByToken, updateOrder, isCompleted } from "@/lib/orders";
 import { syncOrderPoints } from "@/lib/loyalty";
 import { escapeHtml } from "@/lib/invoiceEmail";
-import { cardOffered } from "@/lib/cardPay";
+import { cardPlanFor } from "@/lib/cardPay";
 
 export async function GET(req: Request) {
   const limited = tooMany(req, "pay-view", { max: 60, minutes: 10 });
@@ -14,6 +14,9 @@ export async function GET(req: Request) {
   if (!order) {
     return NextResponse.json({ error: "not_found" }, { status: 404 });
   }
+  // Pay by card (lib/cardPay.ts): straight, or through a gift card for member orders.
+  const plan = await cardPlanFor(order);
+  const pc = order.paidByCard;
   return NextResponse.json({
     order: {
       shortId: order.id.slice(-6).toUpperCase(),
@@ -32,8 +35,12 @@ export async function GET(req: Request) {
       ...(order.giftCardApplied ? { giftCardApplied: order.giftCardApplied } : {}),
       ...(order.accountCreditApplied ? { accountCreditApplied: order.accountCreditApplied } : {}),
       // Pay by card / Apple Pay (lib/cardPay.ts): offered, or already paid that way.
-      ...((await cardOffered(order)) ? { card: true } : {}),
-      ...(order.paidByCard ? { paidByCard: true } : {}),
+      ...(plan ? { card: true } : {}),
+      ...(plan?.viaGift ? { cardGift: { charge: plan.charge, leftover: plan.leftover } } : {}),
+      ...(pc ? { paidByCard: true } : {}),
+      ...(pc?.giftCard && (pc.applied || 0) > 0 ? { cardGiftLeft: Math.round((pc.amount - (pc.applied || 0)) * 100) / 100 } : {}),
+      // Back to the shop: members' shop for member orders, the public shop otherwise.
+      ...(order.source === "member" ? { memberShop: true } : {}),
     },
   });
 }

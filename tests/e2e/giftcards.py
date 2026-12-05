@@ -3,11 +3,12 @@
 # customer's "I've paid"); the buyer's bonus ($5 per $50); the recipient's
 # account and email; claim by code; balance comes off checkout automatically;
 # cancelling returns balance / voids cards (partly spent ones are frozen); Redeem to my account
+# $500 presets / $1000 custom and scheduled send;
 # moves a card into account credit (switch account_credit); the switch hides it all.
 import json, urllib.request, os, re
 BASE="http://127.0.0.1:3470"; GW="http://127.0.0.1:4555"; D="/tmp/final/data/"
 T=json.load(open("/tmp/harness/tokens.json")); T2=json.load(open("/tmp/harness/tokens18.json"))
-ADMIN=f"gallery_admin={T['admin']}"; MIA=f"gallery_visitor={T['member']}"; ROB=f"gallery_visitor={T2['rob']}"; KIM=f"gallery_visitor={T2['kim']}"
+ADMIN=f"gallery_admin={T['admin']}"; MIA=f"gallery_visitor={T['member']}"; ROB=f"gallery_visitor={T2['rob']}"; KIM=f"gallery_visitor={T2['kim']}"; CARA=f"gallery_visitor={T2['cara']}"
 res=[]
 def check(n,c,d=""):
     c=bool(c); res.append(c); print(("PASS " if c else "FAIL ")+n+("" if c else f"  -> {str(d)[:700]}"))
@@ -40,11 +41,11 @@ check("no gift card box in the shop until the Products tab box is ticked", "card
 s,r=req("/api/admin/settings", {"partial":True,"giftCardTile":True})
 check("gift card box setting saves", s==200 and r["settings"].get("giftCardTile") is True, (s,r))
 s,html=req("/gallery", cookie=MIA, raw=True)
-check("ticked: shop grid shows a Gift card box from $10 that opens the Gift cards page", 'card card-gift' in html and re.search(r"From (<!-- -->)?\$10", html) is not None and re.search(r'class="card-add" href="/gift-cards"', html) is not None, s)
+check("ticked: shop grid shows a Gift card box from $10 that opens the Gift cards page", 'card card-gift' in html and re.search(r"From (<!-- -->)?\$10", html) is not None and re.search(r'class="card-add[^"]*" href="/gift-cards"', html) is not None, s)
 # Public shop too: same checkbox puts the box on /retail and the home page shop
 for pg in ("/retail", "/"):
     s,html=req(pg, cookie=None, raw=True)
-    check(f"ticked: public shop {pg} shows the Gift card box too", s==200 and 'card card-gift' in html and re.search(r'class="card-add" href="/gift-cards"', html) is not None, s)
+    check(f"ticked: public shop {pg} shows the Gift card box too", s==200 and 'card card-gift' in html and re.search(r'class="card-add[^"]*" href="/gift-cards"', html) is not None, s)
 s,r=req("/api/admin/settings", {"partial":True,"giftCardTile":False})
 s,html=req("/gallery", cookie=MIA, raw=True)
 check("unticked: the box is gone again", s==200 and "card-gift" not in html, s)
@@ -290,6 +291,45 @@ s,r=req("/api/admin/gift-cards", {"action":"balance","id":credit_of("u_rob")["id
 check("credit: staff can edit account credit", s==200 and credit_of("u_rob")["balance"]==90, (s,r))
 req("/api/admin/gift-cards", {"action":"balance","id":credit_of("u_rob")["id"],"balance":100})
 
+# ---- from the member's History
+s,r=req("/api/admin/gift-cards?member=u_rob", cookie=MIA)
+check("member gift cards: staff only", s==401, s)
+s,r=req("/api/admin/gift-cards?member=u_nope")
+check("member gift cards: unknown member is a 404", s==404, s)
+s,r=req("/api/admin/gift-cards?member=u_rob")
+check("member gift cards: Rob's cards and his account credit, no tokens", s==200 and r["credit"] and r["credit"]["balance"]==100 and all(c["kind"]!="credit" for c in r["cards"]) and "token" not in json.dumps(r), r)
+s,r=req("/api/admin/gift-cards?member=u_kim")
+check("member gift cards: Kim's list shows void cards with what's frozen", s==200 and any(c["state"]=="void" and c.get("frozen")==10 for c in r["cards"]), r)
+rid=credit_of("u_rob")["id"]
+s,r=req("/api/admin/gift-cards", {"action":"balance","id":rid,"by":15,"reason":"Sorry for the wait"})
+check("member edit: Add $15 to Rob's credit", s==200 and credit_of("u_rob")["balance"]==115 and credit_of("u_rob")["entries"][-1]["amount"]==15 and "Sorry for the wait" in credit_of("u_rob")["entries"][-1]["note"], (s,r))
+s,r=req("/api/admin/gift-cards", {"action":"balance","id":rid,"by":-200})
+check("member edit: Take off more than is there is refused, never below $0", s==409 and "below $0" in r.get("error","") and credit_of("u_rob")["balance"]==115, (s,r))
+s,r=req("/api/admin/gift-cards", {"action":"balance","id":rid,"by":-15})
+check("member edit: Take off $15", s==200 and credit_of("u_rob")["balance"]==100, (s,r))
+s,r=req("/api/admin/gift-cards", {"action":"balance","id":rid,"by":0})
+check("member edit: $0 change refused", s==409, (s,r))
+s,r=req("/api/gift-cards", cookie=ROB)
+check("member edit: Rob's account follows", r["credit"]["balance"]==100, r)
+s,r=req("/api/admin/gift-cards?member=u_cara")
+check("member gift cards: Cara has no account credit yet", s==200 and r["credit"] is None, r)
+s,r=req("/api/admin/gift-cards", {"action":"credit","memberId":"u_cara","amount":12.5,"reason":"Goodwill"}, cookie=MIA)
+check("add credit: staff only", s==401, s)
+s,r=req("/api/admin/gift-cards", {"action":"credit","memberId":"u_cara","amount":-3})
+check("add credit: must be above $0", s==409 and credit_of("u_cara") is None, (s,r))
+s,r=req("/api/admin/gift-cards", {"action":"credit","memberId":"u_cara","amount":12.5,"reason":"Goodwill"})
+cc=credit_of("u_cara")
+check("add credit: makes Cara's one account credit record with $12.50 and the reason", s==200 and cc and cc["balance"]==12.5 and cc["kind"]=="credit" and cc["entries"][-1]["ref"]=="staff" and "Goodwill" in cc["entries"][-1]["note"], (s,r,cc))
+s,r=req("/api/gift-cards", cookie=CARA)
+check("add credit: shows in Cara's account", r["credit"]["balance"]==12.5 and r["balance"]==12.5, r)
+req("/api/admin/gift-cards", {"action":"credit","memberId":"u_cara","amount":2.5})
+check("add credit again: adds to the same record", credit_of("u_cara")["balance"]==15 and len([c for c in cards() if c["kind"]=="credit" and c.get("ownerId")=="u_cara"])==1, credit_of("u_cara"))
+aud=[json.loads(l) for l in open(D+"audit.jsonl")]
+ab=[a for a in aud if a["action"]=="giftcard.balance" and a.get("targetId")==cc["id"]]
+check("add credit: Activity log has before, after and reason", ab and ab[0].get("before",{}).get("balance")==0 and ab[0].get("after",{}).get("balance")==12.5 and ab[0].get("after",{}).get("reason")=="Goodwill", ab[:1])
+# leave Cara with no credit for cardpay.py
+req("/api/admin/gift-cards", {"action":"void","id":cc["id"]})
+
 # switch off: no Redeem, credit already there still counts
 req("/api/admin/flags", {"key":"account_credit","on":False})
 s,r=req("/api/gift-cards", cookie=ROB)
@@ -423,6 +463,144 @@ s,r=req("/api/admin/orders", {"id":goid,"status":"completed"}, method="PATCH")
 gc=[c for c in cards() if c["orderId"]==goid]
 check("staff confirm: public card delivered, no bonus card made", s==200 and any(c["kind"]=="gift" and c["state"]=="active" for c in gc) and not any(c["kind"]=="bonus" for c in gc), gc)
 check("recipient emailed their card", any(m["to"]=="lou@example.com" for m in mail()[before:]), [m["to"] for m in mail()[before:]])
+
+# ---- members cancel their own unpaid order (switch member_cancel)
+def wallet(c): return req("/api/gift-cards", cookie=c)[1].get("balance", 0)
+b0=wallet(ROB)
+s,r=req("/api/checkout", {"items":[{"productId":"p_mem","quantity":12}],"shippingMethod":"ship","address":{"addressLine1":"1 A St","city":"Chico","state":"CA","postalCode":"95926"}}, cookie=ROB)
+ox=order(r.get("orderId",""))
+check("cancel: unpaid order part-paid by Rob's balance", s==200 and ox["status"]=="pending" and (b0==0 or ox.get("giftCardApplied",0)>0) and wallet(ROB)<b0+0.001, (s,r,b0))
+s,r=req("/api/account/orders", cookie=ROB)
+mine=[o for o in r.get("orders",[]) if o["id"]==ox["id"]]
+check("cancel: My Orders offers Cancel on the unpaid order", mine and mine[0].get("canCancel") is True, mine)
+check("cancel: not offered on paid or cancelled orders", all(not o.get("canCancel") for o in r.get("orders",[]) if o["status"]!="pending"), r)
+s,r=req("/api/account/orders", {"action":"cancel","id":ox["id"]}, cookie=KIM)
+check("cancel: another member can't cancel it", s==404 and order(ox["id"])["status"]=="pending", (s,r))
+s,r=req("/api/account/orders", {"action":"cancel","id":ox["id"]}, cookie=None)
+check("cancel: signed out can't", s==401, s)
+before=len(mail())
+s,r=req("/api/account/orders", {"action":"cancel","id":ox["id"]}, cookie=ROB)
+oy=order(ox["id"])
+check("cancel: Rob cancels it, marked as cancelled by the member", s==200 and oy["status"]=="cancelled" and oy.get("cancelledByMember"), (s,r,oy.get("status")))
+check("cancel: gift card balance it used is back", abs(wallet(ROB)-b0)<0.001, (wallet(ROB),b0))
+aud=[json.loads(l) for l in open(D+"audit.jsonl") if l.strip()]
+ac=[a for a in aud if a["action"]=="order.member_cancel"]
+check("cancel: Activity log entry by the member", ac and ac[-1]["actor"]=="rob@example.com" and ac[-1]["actorType"]=="member" and ac[-1]["targetId"]==ox["id"] and ac[-1]["after"]["status"]=="cancelled", ac[-1:])
+new=mail()[before:]
+check("cancel: staff inbox told", any(m["to"]=="team@example.com" and "cancelled by Rob" in m["subject"] for m in new), [(m["to"],m["subject"]) for m in new])
+s,r=req("/api/account/orders", {"action":"cancel","id":ox["id"]}, cookie=ROB)
+check("cancel: twice is harmless", s==200 and r.get("already") is True, (s,r))
+s,r=req("/api/checkout", {"items":[{"productId":"p_mem","quantity":12}],"shippingMethod":"pickup"}, cookie=ROB)
+oz=r.get("orderId","")
+req("/api/admin/orders", {"id":oz,"status":"paid"}, method="PATCH")
+s,r=req("/api/account/orders", {"action":"cancel","id":oz}, cookie=ROB)
+check("cancel: a paid order can't be cancelled by the member", s==400 and order(oz)["status"]=="paid", (s,r))
+req("/api/admin/orders", {"id":oz,"status":"cancelled"}, method="PATCH")
+req("/api/admin/flags", {"key":"member_cancel","on":False})
+s,r=req("/api/checkout", {"items":[{"productId":"p_mem","quantity":12}],"shippingMethod":"pickup"}, cookie=ROB)
+ow=r.get("orderId","")
+s,r=req("/api/account/orders", cookie=ROB)
+check("cancel switch off: no Cancel offered", not any(o.get("canCancel") for o in r.get("orders",[])), r)
+s,r=req("/api/account/orders", {"action":"cancel","id":ow}, cookie=ROB)
+check("cancel switch off: refused", s==403 and order(ow)["status"]=="pending", (s,r))
+req("/api/admin/flags", {"key":"member_cancel","on":True})
+req("/api/admin/orders", {"id":ow,"status":"cancelled"}, method="PATCH")
+
+# ---- bigger amounts + scheduled send. Own address so the 20-per-10-min buy limit isn't hit.
+import time
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+def sreq(path, body=None, cookie=MIA, method=None, raw=False):
+    data=json.dumps(body).encode() if body is not None else None
+    r=urllib.request.Request(BASE+path, data=data, method=method or ("POST" if data is not None else "GET"))
+    r.add_header("content-type","application/json"); r.add_header("x-forwarded-for","203.0.113.91")
+    if cookie: r.add_header("cookie", cookie)
+    try:
+        with urllib.request.urlopen(r, timeout=90) as resp:
+            b=resp.read(); return resp.status, (b.decode() if raw else json.loads(b or b"{}"))
+    except urllib.error.HTTPError as e:
+        b=e.read()
+        try: return e.code, (b.decode() if raw else json.loads(b or b"{}"))
+        except Exception: return e.code, {}
+s,html=sreq("/gift-cards", raw=True)
+check("gift card page: preset buttons go up to $500, custom box up to $1000, and a send-date choice", s==200 and re.search(r'class="gift-amount[^"]*"[^>]*>\$(<!-- -->)?500', html) is not None and 'max="1000"' in html and "When to send it" in html and "Pick a date" in html, s)
+s,r=sreq("/api/gift-cards", {"action":"buy","amount":1001,"occasion":"birthday","toName":"Rob","toEmail":"rob@example.com"})
+check("custom amount over $1000 refused", s==400 and "$1000" in r.get("error",""), (s,r))
+s,r=sreq("/api/gift-cards", {"action":"buy","amount":1000,"occasion":"birthday","toName":"Big","toEmail":"big@example.com"})
+check("$1000 custom card accepted (bonus still capped at $20)", s==200 and r.get("total")==1000 and r.get("bonus")==20, (s,r))
+req("/api/admin/orders", {"id":r["orderId"],"status":"cancelled"}, method="PATCH")
+pt=ZoneInfo("America/Los_Angeles")
+tomorrow=(datetime.now(pt)+timedelta(days=2)).strftime("%Y-%m-%d")
+s,r=sreq("/api/gift-cards", {"action":"buy","amount":50,"occasion":"holidays","toName":"Rob","toEmail":"rob@example.com","sendAt":"2020-01-01T09:00"})
+check("schedule: a time in the past is refused", s==400 and "later than now" in r.get("error",""), (s,r))
+before=len(mail())
+s,r=sreq("/api/gift-cards", {"action":"buy","amount":50,"occasion":"holidays","toName":"Rob","toEmail":"rob@example.com","sendAt":tomorrow+"T09:00"})
+oids=r.get("orderId"); want=int(datetime.fromisoformat(tomorrow+"T09:00").replace(tzinfo=pt).timestamp()*1000)
+sc=[c for c in cards() if c["orderId"]==oids]
+check("schedule: card saved with its send time (9 AM Pacific)", s==200 and r.get("sendAt")==want and sc and sc[0]["sendAt"]==want and sc[0]["state"]=="awaiting", (s,r,sc))
+check("schedule: team email says when it's scheduled", any(m["to"]=="team@example.com" and "Scheduled to send" in m["html"] for m in mail()[before:]), None)
+robbefore=len([m for m in mail() if m["to"]=="rob@example.com"])
+before=len(mail())
+s,r=req("/api/admin/orders", {"id":oids,"status":"paid"}, method="PATCH")
+sc=[c for c in cards() if c["orderId"]==oids]; sg=[c for c in sc if c["kind"]=="gift"][0]; sb=[c for c in sc if c["kind"]=="bonus"]
+check("schedule: paid -> card waits (paid, hidden), order completed, buyer's $5 bonus given now", s==200 and sg["state"]=="awaiting" and sg.get("paidAt") and order(oids)["status"]=="completed" and len(sb)==1 and sb[0]["state"]=="active" and sb[0]["amount"]==5, (s,r,sc))
+new=mail()[before:]
+check("schedule: recipient gets nothing yet; buyer told it's scheduled", not any(m["to"]=="rob@example.com" for m in new) and any(m["to"]=="mem@example.com" and "scheduled for" in m["subject"] for m in new), [m["subject"] for m in new])
+s,r=req("/api/gift-cards", cookie=ROB)
+check("schedule: not in the recipient's account before the date", sg["id"] not in json.dumps(r) and sg["code"] not in json.dumps(r), r)
+s,r=sreq("/api/gift-cards", {"action":"claim","code":sg["code"]}, cookie=KIM)
+check("schedule: can't be claimed by code before the date", s==400, (s,r))
+s,_=req("/gift/"+sg["token"], cookie=None, raw=True)
+check("schedule: card page not open before the date", s==404, s)
+s,r=req("/api/gift-cards", cookie=MIA)
+mine=[x for x in r["sent"] if x["id"]==sg["id"]]
+check("schedule: buyer's Cards you've sent shows it paid and scheduled", mine and mine[0].get("sendAt")==want and mine[0].get("paid") is True, mine)
+s,r=req("/api/admin/gift-cards")
+row=[x for x in r["cards"] if x["id"]==sg["id"]]
+check("schedule: staff list shows send time and paid", row and row[0]["sendAt"]==want and row[0].get("paidAt"), row)
+later=(datetime.now(pt)+timedelta(days=5)).strftime("%Y-%m-%d")
+s,r=req("/api/admin/gift-cards", {"action":"schedule","id":sg["id"],"sendAt":later+"T18:00"})
+want2=int(datetime.fromisoformat(later+"T18:00").replace(tzinfo=pt).timestamp()*1000)
+check("schedule: staff Change date saves", s==200 and [c for c in cards() if c["id"]==sg["id"]][0]["sendAt"]==want2, (s,r))
+s,r=req("/api/admin/gift-cards", {"action":"schedule","id":sg["id"],"sendAt":"2020-01-01T09:00"})
+check("schedule: staff can't pick a past date", s==400, (s,r))
+s,r=req("/api/cron/tick")
+check("schedule: the 15-minute job doesn't send it early", s==200 and [c for c in cards() if c["id"]==sg["id"]][0]["state"]=="awaiting" and len([m for m in mail() if m["to"]=="rob@example.com"])==robbefore, (s,r))
+# Time passes: move the send time into the past, then the job sends it.
+cs=cards()
+for c in cs:
+    if c["id"]==sg["id"]: c["sendAt"]=int(time.time()*1000)-60000
+json.dump(cs, open(D+"gift-cards.json","w"))
+before=len(mail())
+s,r=req("/api/cron/tick")
+g2=[c for c in cards() if c["id"]==sg["id"]][0]
+new=mail()[before:]
+check("schedule: due -> the job delivers it to Rob's account", s==200 and g2["state"]=="active" and g2["ownerId"]=="u_rob" and g2.get("deliveredAt") and g2.get("emailedAt"), (s,r,g2))
+check("schedule: Rob emailed once with the code; buyer told it was delivered", len([m for m in new if m["to"]=="rob@example.com" and g2["code"] in m["html"]])==1 and any(m["to"]=="mem@example.com" and "just delivered" in m["subject"] for m in new), [m["subject"] for m in new])
+before=len(mail())
+req("/api/cron/tick")
+check("schedule: the job never sends it twice", not any(m["to"]=="rob@example.com" for m in mail()[before:]), None)
+# Send now
+s,r=sreq("/api/gift-cards", {"action":"buy","amount":25,"occasion":"thank-you","toName":"Kim","toEmail":"kim@example.com","sendAt":later+"T09:00"})
+oidn=r["orderId"]; cn=[c for c in cards() if c["orderId"]==oidn][0]
+s,r=req("/api/admin/gift-cards", {"action":"send_now","id":cn["id"]})
+check("schedule: Send now refused while unpaid", s==409, (s,r))
+req("/api/admin/orders", {"id":oidn,"status":"paid"}, method="PATCH")
+before=len(mail())
+s,r=req("/api/admin/gift-cards", {"action":"send_now","id":cn["id"]})
+cn2=[c for c in cards() if c["id"]==cn["id"]][0]
+check("schedule: staff Send now delivers it straight away", s==200 and cn2["state"]=="active" and any(m["to"]=="kim@example.com" for m in mail()[before:]), (s,r,cn2))
+# Cancel before the date: card voided, never sent
+s,r=sreq("/api/gift-cards", {"action":"buy","amount":50,"occasion":"birthday","toName":"Cara","toEmail":"cara@example.com","sendAt":later+"T09:00"})
+oidc=r["orderId"]
+req("/api/admin/orders", {"id":oidc,"status":"paid"}, method="PATCH")
+s,r=req("/api/admin/orders", {"id":oidc,"status":"cancelled"}, method="PATCH")
+cc=[c for c in cards() if c["orderId"]==oidc]
+check("schedule: cancelling before the date voids the card and its bonus", s==200 and all(c["state"]=="void" for c in cc) and len(cc)==2, cc)
+s,r=req("/api/admin/orders", {"id":oidc,"status":"paid"}, method="PATCH")
+cc=[c for c in cards() if c["orderId"]==oidc]; cg=[c for c in cc if c["kind"]=="gift"][0]
+check("schedule: set back to Paid -> waits for its date again (not sent)", cg["state"]=="awaiting" and cg.get("paidAt") and not cg.get("deliveredAt"), cg)
+req("/api/admin/orders", {"id":oidc,"status":"cancelled"}, method="PATCH")
 
 # ---- switch off: page and checkout hide it
 req("/api/admin/flags", {"key":"gift_cards","on":False})

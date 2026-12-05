@@ -37,6 +37,24 @@ export type OrderAddress = {
   postalCode: string;
 };
 
+export type OrderRefund = {
+  id: string;
+  at: number;
+  amount: number;
+  method: "card" | "offsite";
+  /** Staff's reason (shown to staff; the customer email says only the amount). */
+  reason?: string;
+  /** Who did it (staff email, or "admin" for the shared login). */
+  by?: string;
+  /** Stripe's refund id (re_…). */
+  stripeId?: string;
+  /** Card via gift card: the member order it was for, and how much came off the gift card (the rest was money already spent on that order). */
+  forOrder?: string;
+  fromCard?: number;
+  /** Made by cancelling the order with "Refund to their card". */
+  onCancel?: boolean;
+};
+
 export type Order = {
   id: string;
   userId: string;
@@ -73,7 +91,21 @@ export type Order = {
   paymentToken: string; // random token for the public mark-paid link
   paidAt?: number;
   /** Paid by card, Apple Pay or Google Pay through Stripe (lib/cardPay.ts), set by the Stripe webhook. */
-  paidByCard?: { at: number; sessionId: string; paymentIntent?: string; amount: number };
+  paidByCard?: {
+    at: number;
+    sessionId: string;
+    paymentIntent?: string;
+    amount: number;
+    /** Member order paid by card through a gift card (lib/cardGift.ts): that card's code, and what of it paid this order. */
+    giftCard?: string;
+    applied?: number;
+  };
+  /**
+   * Refunds (lib/refunds.ts), newest last. "card" = sent back
+   * to the card through Stripe (kept on the order that holds the Stripe charge);
+   * "offsite" = staff refunded a Venmo/Zelle/cash payment themselves and noted it.
+   */
+  refunds?: OrderRefund[];
   shippedAt?: number;
   pickedUpAt?: number;
   /** "Ready for pickup" email sent (lib/pickupReady.ts): when, and by staff or automatically. */
@@ -109,6 +141,8 @@ export type Order = {
   accountCreditApplied?: number;
   /** The key the spent gift card balance is held under (put back if the order is cancelled). */
   giftHold?: string;
+  /** The member cancelled it themselves before paying (switch member_cancel). */
+  cancelledByMember?: number;
   /** Never saved: a Venmo payment staff marked "Handled off-site", shaped like an order for the revenue figures only (lib/venmoInbox.ts offsiteSales). */
   offSite?: boolean;
 };

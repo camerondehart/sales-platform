@@ -71,11 +71,22 @@ export type GiftCard = {
   /** Delivery email sent to the recipient. */
   emailedAt?: number;
   voidedAt?: number;
-  voidReason?: "cancelled" | "staff";
+  /** "refunded" = its money went back to the buyer's card through Stripe (lib/refunds.ts). */
+  voidReason?: "cancelled" | "staff" | "refunded";
   /** What was left when its order was cancelled after part of it was spent (put back if the order is restored). */
   frozen?: number;
   /** "Redeem to my account": when this card's balance was moved to the holder's account credit. */
   redeemedAt?: number;
+  /** Bought by card to pay a member order (lib/cardGift.ts): the Stripe Checkout session, one card per session. */
+  cardSession?: string;
+  /**
+   * Scheduled send: when the recipient's email goes out (gift
+   * cards only). A paid card waits as "awaiting" with `paidAt` set until then,
+   * hidden from the recipient; the 15-minute cron releases it.
+   */
+  sendAt?: number;
+  /** Payment confirmed while the card waits for `sendAt`. */
+  paidAt?: number;
   entries: GiftCardEntry[];
 };
 
@@ -129,6 +140,13 @@ export async function giftCardsForOrder(orderId: string): Promise<GiftCard[]> {
 export function belongsTo(c: GiftCard, user: { id: string; email: string }): boolean {
   return c.ownerId ? c.ownerId === user.id : lower(c.toEmail) === lower(user.email);
 }
+
+/** A paid card still waiting for its scheduled send time (hidden from the recipient until then). */
+export function isScheduled(c: GiftCard): boolean {
+  return c.kind === "gift" && c.state === "awaiting" && !!c.paidAt;
+}
+/** A gift card whose send time hasn't come yet, so it must wait. */
+const mustWait = (c: GiftCard, now: number) => c.kind === "gift" && !c.deliveredAt && (c.sendAt || 0) > now;
 
 /** A member's active account credit record, if they have one. */
 const creditOf = (cards: GiftCard[], userId: string) => cards.find((c) => c.kind === "credit" && c.state === "active" && c.ownerId === userId);
@@ -238,22 +256,28 @@ export async function addAwaitingCard(args: Omit<GiftCard, "id" | "code" | "toke
  * bonus. Safe to call more than once (only "awaiting" cards, or cards voided
  * by a cancel, change). Returns the cards that were just activated.
  */
-export async function activateForOrder(orderId: string, findMember: (email: string) => Promise<{ id: string } | undefined>): Promise<GiftCard[]> {
-  const pending = (await allGiftCards()).filter((c) => c.orderId === orderId && (c.state === "awaiting" || (c.state === "void" && c.voidReason === "cancelled")));
-  if (!pending.length) return [];
+export async function activateForOrder(orderId: string, findMember: (email: string) => Promise<{ id: string } | undefined>): Promise<{ done: GiftCard[]; scheduled: GiftCard[] }> {
+  const pending = (await allGiftCards()).filter((c) => c.orderId === orderId && ((c.state === "awaiting" && !c.paidAt) || (c.state === "void" && c.voidReason === "cancelled")));
+  if (!pending.length) return { done: [], scheduled: [] };
   // Look members up outside the write (it reads another store).
   const owners = new Map<string, string | undefined>();
   for (const c of pending) if (c.kind === "gift" && !c.ownerId) owners.set(c.id, (await findMember(lower(c.toEmail)))?.id);
   return store.mutate((cards) => {
     const now = Date.now();
     const done: GiftCard[] = [];
+    const scheduled: GiftCard[] = [];
     const out = cards.slice();
     const taken = new Set(cards.map((c) => c.code));
     for (let i = 0; i < out.length; i++) {
       const c = out[i];
       if (c.orderId !== orderId) continue;
-      if (!(c.state === "awaiting" || (c.state === "void" && c.voidReason === "cancelled"))) continue;
+      if (!((c.state === "awaiting" && !c.paidAt) || (c.state === "void" && c.voidReason === "cancelled"))) continue;
       const wasAwaiting = c.state === "awaiting";
+      // Scheduled send: paid now, but the card waits (hidden) until its time; the bonus is still given now.
+      if (mustWait(c, now)) {
+        out[i] = { ...c, state: "awaiting", paidAt: now, voidedAt: undefined, voidReason: undefined };
+        scheduled.push(out[i]);
+      } else {
       const unfreeze = !wasAwaiting && (c.frozen || 0) > 0 ? cents(c.frozen!) : 0;
       out[i] = {
         ...c,
@@ -264,9 +288,10 @@ export async function activateForOrder(orderId: string, findMember: (email: stri
         ownerId: c.ownerId || owners.get(c.id),
         voidedAt: undefined,
         voidReason: undefined,
-        entries: wasAwaiting ? [...c.entries, { at: now, amount: c.amount, ref: "issue", orderId, note: c.kind === "bonus" ? "Bonus credit" : `Paid gift card` }] : [...c.entries, { at: now, amount: unfreeze, ref: "restore", orderId, note: "Order set back from cancelled" }],
+        entries: wasAwaiting || !c.entries.some((e) => e.ref === "issue") ? [...c.entries, { at: now, amount: c.amount, ref: "issue", orderId, note: c.kind === "bonus" ? "Bonus credit" : `Paid gift card` }] : [...c.entries, { at: now, amount: unfreeze, ref: "restore", orderId, note: "Order set back from cancelled" }],
       };
       done.push(out[i]);
+      }
       // The buyer's bonus, once per gift card.
       if (c.kind === "gift" && (c.bonus || 0) > 0 && !out.some((b) => b.kind === "bonus" && b.bonusOf === c.id)) {
         const bonus: GiftCard = {
@@ -295,7 +320,54 @@ export async function activateForOrder(orderId: string, findMember: (email: stri
         done.push(bonus);
       }
     }
+    return { data: done.length || scheduled.length ? out : null, result: { done, scheduled } };
+  });
+}
+
+/** Scheduled cards whose send time has come (paid, still waiting). */
+export async function dueScheduledCards(now = Date.now()): Promise<GiftCard[]> {
+  return (await allGiftCards()).filter((c) => isScheduled(c) && (c.sendAt || 0) <= now);
+}
+
+/**
+ * Release paid scheduled cards: activate them for the recipient (their account
+ * if a member has that email). `ids` = only these (staff Send now, which sends
+ * even before the time); otherwise every card that's due. Returns the cards released.
+ */
+export async function releaseScheduled(findMember: (email: string) => Promise<{ id: string } | undefined>, ids?: string[], now = Date.now()): Promise<GiftCard[]> {
+  const want = (c: GiftCard) => isScheduled(c) && (ids ? ids.includes(c.id) : (c.sendAt || 0) <= now);
+  const pending = (await allGiftCards()).filter(want);
+  if (!pending.length) return [];
+  const owners = new Map<string, string | undefined>();
+  for (const c of pending) if (!c.ownerId) owners.set(c.id, (await findMember(lower(c.toEmail)))?.id);
+  return store.mutate((cards) => {
+    const done: GiftCard[] = [];
+    const out = cards.map((c) => {
+      if (!want(c)) return c;
+      const card: GiftCard = {
+        ...c,
+        state: "active",
+        deliveredAt: now,
+        ownerId: c.ownerId || owners.get(c.id),
+        entries: [...c.entries, { at: now, amount: c.amount, ref: "issue", orderId: c.orderId, note: "Paid gift card (scheduled send)" }],
+      };
+      done.push(card);
+      return card;
+    });
     return { data: done.length ? out : null, result: done };
+  });
+}
+
+/** Staff: change when a waiting gift card is sent (paid or not yet paid). */
+export async function rescheduleCard(id: string, sendAt: number): Promise<{ ok: true; before?: number; card: GiftCard } | { ok: false; error: string }> {
+  type R = { ok: true; before?: number; card: GiftCard } | { ok: false; error: string };
+  return store.mutate<R>((cards) => {
+    const i = cards.findIndex((c) => c.id === id);
+    const c = cards[i];
+    if (!c || c.kind !== "gift" || c.state !== "awaiting") return { data: null, result: { ok: false, error: "Only a gift card that hasn't been sent yet can be rescheduled." } };
+    const out = cards.slice();
+    out[i] = { ...c, sendAt };
+    return { data: out, result: { ok: true, before: c.sendAt, card: out[i] } };
   });
 }
 
@@ -310,7 +382,7 @@ export async function markEmailed(ids: string[]): Promise<void> {
 
 /** What's been spent from a card at checkout so far (net of anything put back). Staff edits don't count. */
 export function spentFrom(c: GiftCard): number {
-  return cents(-c.entries.filter((e) => !["issue", "staff", "restore", "cancel", "redeem", "unredeem"].includes(e.ref) && !/^(un)?redeem:/.test(e.ref)).reduce((n, e) => n + e.amount, 0));
+  return cents(-c.entries.filter((e) => !["issue", "staff", "restore", "cancel", "redeem", "unredeem"].includes(e.ref) && !/^(un)?redeem:/.test(e.ref) && !/^refund:/.test(e.ref)).reduce((n, e) => n + e.amount, 0));
 }
 
 /** What's been moved from a card to account credit (net of anything taken back by a cancel). */
@@ -366,7 +438,7 @@ export async function voidForOrder(orderId: string): Promise<{ voided: number; s
         out[i] = frozenCard;
         continue;
       }
-      out[i] = { ...c, state: "void" as const, voidedAt: now, voidReason: "cancelled" as const };
+      out[i] = { ...c, state: "void" as const, voidedAt: now, voidReason: "cancelled" as const, paidAt: undefined };
     }
     return { data: voided ? out : null, result: { voided, spent } };
   });
@@ -387,25 +459,94 @@ export async function voidCard(id: string): Promise<GiftCard | null> {
 export const GIFT_ADJUST_MAX = 5000;
 
 /**
- * Staff: set an active card's balance (Settings → Gift cards → Edit balance).
- * Never below $0. The change is kept on the card as a "staff" entry with the reason.
+ * Staff: set an active card's balance (Settings → Gift cards → Edit balance,
+ * or the member's History → Gift cards & credit). Never below $0. The change
+ * is kept on the card as a "staff" entry with the reason.
+ * `by` (member History "Add" / "Take off"): change the balance by this much
+ * from what it is at save time instead of setting it (newBalance is ignored).
  */
-export async function adjustBalance(id: string, newBalance: number, reason: string): Promise<{ ok: true; before: number; card: GiftCard } | { ok: false; error: string }> {
-  const target = cents(Number(newBalance));
-  if (!Number.isFinite(target) || target < 0) return { ok: false, error: "The balance can't go below $0." };
-  if (target > GIFT_ADJUST_MAX) return { ok: false, error: `The balance can be at most ${giftMoney(GIFT_ADJUST_MAX)}.` };
+export async function adjustBalance(id: string, newBalance: number, reason: string, by?: number): Promise<{ ok: true; before: number; card: GiftCard } | { ok: false; error: string }> {
+  const relative = typeof by === "number";
+  if (relative && (!Number.isFinite(by) || cents(by as number) === 0)) return { ok: false, error: "Enter an amount to add or take off." };
+  const fixed = cents(Number(newBalance));
+  if (!relative) {
+    if (!Number.isFinite(fixed) || fixed < 0) return { ok: false, error: "The balance can't go below $0." };
+    if (fixed > GIFT_ADJUST_MAX) return { ok: false, error: `The balance can be at most ${giftMoney(GIFT_ADJUST_MAX)}.` };
+  }
   const why = String(reason || "").trim().slice(0, 200);
   type R = { ok: true; before: number; card: GiftCard } | { ok: false; error: string };
   return store.mutate<R>((cards) => {
     const i = cards.findIndex((c) => c.id === id);
     const c = cards[i];
     if (!c || c.state !== "active") return { data: null, result: { ok: false, error: "Only an active card's balance can be changed." } };
+    const target = relative ? cents(c.balance + (by as number)) : fixed;
+    if (target < 0) return { data: null, result: { ok: false, error: `The balance can't go below $0 (it has ${giftMoney(c.balance)}).` } };
+    if (target > GIFT_ADJUST_MAX) return { data: null, result: { ok: false, error: `The balance can be at most ${giftMoney(GIFT_ADJUST_MAX)}.` } };
     const delta = cents(target - c.balance);
     if (delta === 0) return { data: null, result: { ok: false, error: `It's already ${giftMoney(target)}.` } };
     const out = cards.slice();
     out[i] = { ...c, balance: target, entries: [...c.entries, { at: Date.now(), amount: delta, ref: "staff", note: why ? `Changed by staff: ${why}` : "Changed by staff" }] };
     return { data: out, result: { ok: true, before: c.balance, card: out[i] } };
   });
+}
+
+/**
+ * Staff, from a member's History: give a member account
+ * credit when they don't have an account credit record yet. Makes their one
+ * credit record (same as "Redeem to my account" would) holding `amount`, with
+ * a "staff" entry and the reason. If they already have one, it's added to it.
+ */
+export async function staffAddCredit(user: { id: string; email: string; name?: string }, amount: number, reason: string): Promise<{ ok: true; before: number; card: GiftCard } | { ok: false; error: string }> {
+  const amt = cents(Number(amount));
+  if (!Number.isFinite(amt) || amt <= 0) return { ok: false, error: "Enter an amount above $0." };
+  const why = String(reason || "").trim().slice(0, 200);
+  const note = why ? `Changed by staff: ${why}` : "Changed by staff";
+  type R = { ok: true; before: number; card: GiftCard } | { ok: false; error: string };
+  return store.mutate<R>((cards) => {
+    const j = cards.findIndex((x) => x.kind === "credit" && x.state === "active" && x.ownerId === user.id);
+    const now = Date.now();
+    const entry: GiftCardEntry = { at: now, amount: amt, ref: "staff", note };
+    const out = cards.slice();
+    if (j >= 0) {
+      const before = out[j].balance;
+      const next = cents(before + amt);
+      if (next > GIFT_ADJUST_MAX) return { data: null, result: { ok: false, error: `The balance can be at most ${giftMoney(GIFT_ADJUST_MAX)}.` } };
+      out[j] = { ...out[j], balance: next, entries: [...out[j].entries, entry] };
+      return { data: out, result: { ok: true, before, card: out[j] } };
+    }
+    if (amt > GIFT_ADJUST_MAX) return { data: null, result: { ok: false, error: `The balance can be at most ${giftMoney(GIFT_ADJUST_MAX)}.` } };
+    const card: GiftCard = {
+      id: `gc_${now}_${crypto.randomBytes(4).toString("hex")}`,
+      code: newCode(new Set(cards.map((x) => x.code))),
+      token: crypto.randomBytes(24).toString("hex"),
+      kind: "credit",
+      amount: 0,
+      balance: amt,
+      occasion: "just-because",
+      toName: user.name || user.email,
+      toEmail: lower(user.email),
+      fromName: brand.shortName || brand.name,
+      fromEmail: "",
+      fromUserId: "",
+      orderId: "",
+      state: "active",
+      ownerId: user.id,
+      createdAt: now,
+      deliveredAt: now,
+      entries: [entry],
+    };
+    out.push(card);
+    return { data: out, result: { ok: true, before: 0, card } };
+  });
+}
+
+/** Staff: one member's gift cards (any state they hold or were sent, not awaiting) and their account credit record, for their History. */
+export async function memberGiftCards(user: { id: string; email: string }): Promise<{ cards: GiftCard[]; credit: GiftCard | null }> {
+  const all = await allGiftCards();
+  const cards = all
+    .filter((c) => c.kind !== "credit" && c.state !== "awaiting" && (c.ownerId === user.id || (!c.ownerId && belongsTo(c, user))))
+    .sort((a, b) => (b.deliveredAt || b.createdAt) - (a.deliveredAt || a.createdAt));
+  return { cards, credit: creditOf(all, user.id) || null };
 }
 
 /** Add a card to a member's account by its code. */
@@ -456,6 +597,67 @@ export async function spendBalance(user: { id: string; email: string }, amount: 
   });
 }
 
+/**
+ * Pay by card for a member order (lib/cardGift.ts): the gift card the member
+ * just paid for, made out to themselves and active at once. One per Stripe
+ * session: a repeat returns the card already made.
+ */
+export async function addCardGiftCard(args: { sessionId: string; amount: number; orderId: string; user: { id: string; name: string; email: string }; ref: string }): Promise<{ card: GiftCard; fresh: boolean }> {
+  return store.mutate<{ card: GiftCard; fresh: boolean }>((cards) => {
+    const had = cards.find((c) => c.cardSession === args.sessionId);
+    if (had) return { data: null, result: { card: had, fresh: false } };
+    const now = Date.now();
+    const card: GiftCard = {
+      id: `gc_${now}_${crypto.randomBytes(4).toString("hex")}`,
+      code: newCode(new Set(cards.map((c) => c.code))),
+      token: crypto.randomBytes(24).toString("hex"),
+      kind: "gift",
+      amount: cents(args.amount),
+      balance: cents(args.amount),
+      occasion: "just-because",
+      toName: args.user.name,
+      toEmail: lower(args.user.email),
+      fromName: args.user.name,
+      fromEmail: lower(args.user.email),
+      fromUserId: args.user.id,
+      buyerName: args.user.name,
+      orderId: args.orderId,
+      state: "active",
+      ownerId: args.user.id,
+      createdAt: now,
+      deliveredAt: now,
+      cardSession: args.sessionId,
+      entries: [{ at: now, amount: cents(args.amount), ref: "issue", orderId: args.orderId, note: `Paid by card for order #${args.ref}` }],
+    };
+    return { data: [...cards, card], result: { card, fresh: true } };
+  });
+}
+
+/** Spend `amount` from one card under `hold`. All or nothing; false if it can't. */
+export async function spendFromCard(cardId: string, amount: number, hold: string, label: string, orderId?: string): Promise<boolean> {
+  const want = cents(amount);
+  return store.mutate((cards) => {
+    const i = cards.findIndex((c) => c.id === cardId);
+    const c = cards[i];
+    if (!c || c.state !== "active" || c.balance + 0.001 < want) return { data: null, result: false };
+    const out = cards.slice();
+    out[i] = { ...c, balance: cents(c.balance - want), entries: [...c.entries, { at: Date.now(), amount: -want, ref: hold, orderId, note: label }] };
+    return { data: out, result: true };
+  });
+}
+
+/** Undo one spendFromCard (the order didn't save). Only that card; other spends under the same hold stay. */
+export async function unspendFromCard(cardId: string, amount: number, hold: string, orderId?: string): Promise<void> {
+  const amt = cents(amount);
+  await store.mutate((cards) => {
+    const i = cards.findIndex((c) => c.id === cardId);
+    if (i === -1) return { data: null, result: undefined };
+    const out = cards.slice();
+    out[i] = { ...cards[i], balance: cents(cards[i].balance + amt), entries: [...cards[i].entries, { at: Date.now(), amount: amt, ref: hold, orderId, note: "Put back: order didn't save" }] };
+    return { data: out, result: undefined };
+  });
+}
+
 /** Put back what an order spent (cancelled, or the order didn't save). Runs once per hold. */
 export async function returnHold(hold: string, orderId?: string): Promise<number> {
   return store.mutate((cards) => {
@@ -487,6 +689,71 @@ export async function retakeHold(hold: string, orderId?: string): Promise<{ take
       return { ...c, balance: cents(c.balance - take), entries: [...c.entries, { at: Date.now(), amount: -take, ref: hold, orderId, note: "Order set back from cancelled" }] };
     });
     return { data: taken > 0 ? out : null, result: { taken, wanted } };
+  });
+}
+
+/**
+ * Refund to card (lib/refunds.ts): what's still unspent on the cards a gift card
+ * order paid for (never the bonus or account credit; a card redeemed to credit
+ * only counts for what's still on the card itself).
+ */
+export function unspentFor(cards: GiftCard[], orderId: string): number {
+  return cents(cards.filter((c) => c.orderId === orderId && c.kind === "gift" && (c.state === "active" || isScheduled(c))).reduce((n, c) => n + Math.max(0, c.balance), 0));
+}
+
+/**
+ * Refund to card: take `amount` off the unspent balance of the order's cards
+ * under `refund:<id>`, before the money goes back through Stripe, so the same
+ * money is never both refunded and still spendable. All or nothing. A card left
+ * at $0 by it is voided ("refunded") when `voidEmpty` is set.
+ */
+export async function takeForRefund(orderId: string, amount: number, refundId: string, voidEmpty: boolean): Promise<{ ok: true; cards: string[] } | { ok: false; unspent: number }> {
+  const want = cents(amount);
+  type R = { ok: true; cards: string[] } | { ok: false; unspent: number };
+  return store.mutate<R>((cards) => {
+    const have = unspentFor(cards, orderId);
+    if (have + 0.001 < want) return { data: null, result: { ok: false, unspent: have } };
+    const out = cards.slice();
+    const touched: string[] = [];
+    let left = want;
+    const now = Date.now();
+    for (let i = 0; i < out.length && left > 0; i++) {
+      const c = out[i];
+      if (c.orderId !== orderId || c.kind !== "gift" || !(c.state === "active" || isScheduled(c)) || !(c.balance > 0)) continue;
+      const take = cents(Math.min(c.balance, left));
+      left = cents(left - take);
+      const balance = cents(c.balance - take);
+      out[i] = {
+        ...c,
+        balance,
+        entries: [...c.entries, { at: now, amount: -take, ref: `refund:${refundId}`, orderId, note: "Refunded to the card it was paid with" }],
+        ...(voidEmpty && balance <= 0 ? { state: "void" as const, voidedAt: now, voidReason: "refunded" as const } : {}),
+      };
+      touched.push(c.code);
+    }
+    return { data: touched.length ? out : null, result: { ok: true, cards: touched } };
+  });
+}
+
+/** Stripe refused the refund: put back what takeForRefund took (and un-void). */
+export async function putBackRefund(refundId: string): Promise<void> {
+  const ref = `refund:${refundId}`;
+  await store.mutate((cards) => {
+    let changed = false;
+    const out = cards.map((c) => {
+      const net = c.entries.filter((e) => e.ref === ref).reduce((n, e) => n + e.amount, 0);
+      if (!(net < 0)) return c;
+      changed = true;
+      const back = cents(-net);
+      const unvoid = c.state === "void" && c.voidReason === "refunded";
+      return {
+        ...c,
+        balance: cents(c.balance + back),
+        entries: [...c.entries, { at: Date.now(), amount: back, ref, note: "Put back: the refund didn't go through" }],
+        ...(unvoid ? { state: "active" as const, voidedAt: undefined, voidReason: undefined } : {}),
+      };
+    });
+    return { data: changed ? out : null, result: undefined };
   });
 }
 

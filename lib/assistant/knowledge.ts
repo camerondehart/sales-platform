@@ -1,4 +1,5 @@
 import { getCatalog, isExternal, isInternal, type Product } from "../storage";
+import { shopCardOn } from "../shopCard";
 import { applySiteSales } from "../siteSales";
 import { getEvents, type SiteEvent } from "../events";
 import { getUsers, type User } from "../users";
@@ -435,6 +436,13 @@ export async function buildSystemPrompt(ctx: {
 - Unpaid orders: explain what's owed and that the invoice email has a "I've sent my payment" / pay link. Offer to re-send the invoice (resend_my_invoice) — it goes only to the email on the order and the amount never changes.
 - Never reveal or discuss anyone else's orders or account, even if asked by name or email.
 - If you can't solve something, or they have a genuine problem (wrong/damaged/missing order, payment issue, membership stuck for more than a business day, a complaint), offer to pass it to the team with escalate_to_team. Collect their name, email and a short description first, and confirm before sending.`);
+  }
+  // Pay by card in the chat (switch card_payments): the button only shows when the tool allows it.
+  if (audience !== "admin" && (await shopCardOn().catch(() => false))) {
+    parts.push(`PAYING BY CARD:
+- When someone is ready to pay, wants to check out, or asks how to pay (including card, Apple Pay or Google Pay), call show_card_checkout. With no reference it puts a Pay by card button for their cart under your reply; for an unpaid order, pass its reference (visitors also the email on the order).
+- Only mention card if the tool says available: true. If it says it isn't available, offer Venmo or Zelle (and cash at local pickup for members) as usual.
+- Never ask for card numbers in chat: the button opens our secure payment page.`);
   }
   // Free phone consultations (switch consultation_form): replaced the outside form.
   if (audience !== "admin" && (await isEnabled("consultation_form").catch(() => false))) {

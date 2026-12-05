@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { brand } from "@/lib/brand";
 import { giftLineLabel } from "@/lib/giftCardRules";
-import CardPayButton from "@/app/components/CardPayButton";
+import CardPayButton, { type CardGiftPlan } from "@/app/components/CardPayButton";
 
 // Mirrors paymentMemo() in lib/invoiceEmail.ts.
 function payMemo(customerName: string, ref?: string): string {
@@ -29,7 +29,12 @@ type OrderSummary = {
   accountCreditApplied?: number;
   /** Pay by card / Apple Pay offered (lib/cardPay.ts). */
   card?: boolean;
+  /** Member order: card pays through a gift card rounded up to $5 (lib/cardGift.ts). */
+  cardGift?: CardGiftPlan;
   paidByCard?: boolean;
+  /** Paid that way: what's left on the gift card. */
+  cardGiftLeft?: number;
+  memberShop?: boolean;
 };
 
 const PAID = ["paid", "completed", "shipped", "picked-up"];
@@ -69,6 +74,19 @@ export default function PayClient({ token }: { token: string }) {
     }, 2000);
     return () => clearInterval(t);
   }, [cardBack, done, order, token]);
+
+  // From the invoice email's "Pay by card or Apple Pay" button (?pay=card): go straight to Stripe.
+  // If it can't start, the page simply shows its usual choices, card button included.
+  const autoCard = useRef(false);
+  useEffect(() => {
+    if (autoCard.current || !order?.card || done) return;
+    if (new URLSearchParams(window.location.search).get("pay") !== "card") return;
+    autoCard.current = true;
+    fetch("/api/pay/card", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) })
+      .then((r) => r.json().catch(() => ({})))
+      .then((d) => { if (d?.url) window.location.href = d.url; })
+      .catch(() => {});
+  }, [order, done, token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -155,6 +173,7 @@ export default function PayClient({ token }: { token: string }) {
               {order?.paidByCard ? (
                 <>
                   Order {order?.shortId} is paid by card. You&rsquo;re all set, there&rsquo;s nothing more to do.{" "}
+                  {(order.cardGiftLeft || 0) > 0 && <>The other ${(order.cardGiftLeft || 0).toFixed(2)} of your gift card is in your account for next time.{" "}</>}
                   {order.giftCardOrder ? "The gift card is on its way to its recipient." : "We'll get your order moving and you'll hear from us soon."}
                 </>
               ) : isCash ? (
@@ -169,6 +188,9 @@ export default function PayClient({ token }: { token: string }) {
                 </>
               )}
             </p>
+            <a className="submit pay-back-shop" href={order?.memberShop ? "/gallery" : "/retail"}>
+              Back to the shop
+            </a>
           </>
         ) : order && cardBack && order.status === "pending" ? (
           <>
@@ -256,9 +278,9 @@ export default function PayClient({ token }: { token: string }) {
               <>
                 {order.card && (
                   <>
-                    <div className="pay-step card-pay-step">
+                    <div className={`pay-step card-pay-step${order.cardGift ? " card-pay-step-gift" : ""}`}>
                       <div className="pay-step-head">Pay by card, Apple Pay or Google Pay</div>
-                      <CardPayButton token={token} total={order.total} />
+                      <CardPayButton token={token} total={order.total} gift={order.cardGift} />
                     </div>
                     <div className="pay-or"><span>or pay with Venmo or Zelle</span></div>
                   </>

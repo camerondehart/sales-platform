@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { tooMany } from "@/lib/publicLimits";
 import { getOrderByToken } from "@/lib/orders";
-import { cardOffered, startCardCheckout } from "@/lib/cardPay";
+import { cardPlanFor, startCardCheckout } from "@/lib/cardPay";
 import { siteUrlFrom } from "@/lib/giftCardDelivery";
 
 export const dynamic = "force-dynamic";
@@ -21,10 +21,12 @@ export async function POST(req: Request) {
   const order = await getOrderByToken(token);
   if (!order) return NextResponse.json({ error: "not_found" }, { status: 404 });
   if (order.status === "paid" || order.paidByCard) return NextResponse.json({ error: "This order is already paid." }, { status: 409 });
-  if (!(await cardOffered(order))) {
+  // Straight by card, or (member orders with members-only products) through a gift card.
+  const plan = await cardPlanFor(order);
+  if (!plan) {
     return NextResponse.json({ error: "Card payment isn't available for this order. Please pay with Venmo or Zelle." }, { status: 400 });
   }
-  const started = await startCardCheckout(order, siteUrlFrom(req));
+  const started = await startCardCheckout(order, siteUrlFrom(req), plan);
   if (!started.ok) return NextResponse.json({ error: started.error }, { status: 502 });
-  return NextResponse.json({ ok: true, url: started.url });
+  return NextResponse.json({ ok: true, url: started.url, ...(plan.viaGift ? { cardGift: { charge: plan.charge, leftover: plan.leftover } } : {}) });
 }

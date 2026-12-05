@@ -1,4 +1,4 @@
-import json, urllib.request, time, threading
+import json, urllib.request, time, threading, re
 BASE="http://127.0.0.1:3470"; GW="http://127.0.0.1:4555"; D="/tmp/final/data/"
 T=json.load(open("/tmp/harness/tokens.json"))
 ADMIN=f"gallery_admin={T['admin']}"
@@ -176,6 +176,25 @@ n=len(mailbox())
 s,r=req("/api/admin/export-email?email=me@example.com", cookie=ADMIN, method="POST")
 m=mailbox()[n:]
 check("admin can still choose a recipient", s==200 and m and m[-1]["to"] in ("me@example.com",["me@example.com"]), (s,[x["to"] for x in m]))
+
+# ---------- Nightly report on/off + how often
+s,r=req("/api/admin/settings", {"partial":True,"reportEnabled":False}, cookie=ADMIN)
+check("report switch saves off", s==200 and r["settings"].get("reportEnabled") is False, (s,r))
+n=len(mailbox())
+s,r=req("/api/admin/export-email", headers={"user-agent":"vercel-cron/1.0"})
+check("report off: scheduled run sends nothing", s==200 and r.get("sent") is False and "off" in r.get("skipped","") and len(mailbox())==n, (s,r))
+s,r=req("/api/admin/export-email", cookie=ADMIN, method="POST")
+check("report off: Email export now still sends", s==200 and r.get("sent") is True and len(mailbox())==n+1, (s,r))
+s,r=req("/api/admin/settings", {"partial":True,"reportEnabled":True,"reportEveryDays":3}, cookie=ADMIN)
+check("report every 3 days saves, counting from today", s==200 and r["settings"].get("reportEveryDays")==3 and bool(re.match(r"^\d{4}-\d{2}-\d{2}$", r["settings"].get("reportAnchorDay") or "")), (s,r))
+n=len(mailbox())
+s,r=req("/api/admin/export-email", headers={"user-agent":"vercel-cron/1.0"})
+check("every 3 days: not on the day it was set", s==200 and r.get("sent") is False and "every 3 days" in r.get("skipped","") and len(mailbox())==n, (s,r))
+s,r=req("/api/admin/settings", {"partial":True,"reportEveryDays":"5"}, cookie=ADMIN)
+check("odd interval falls back to every night", s==200 and r["settings"].get("reportEveryDays")==1, (s,r))
+n=len(mailbox())
+s,r=req("/api/admin/export-email", headers={"user-agent":"vercel-cron/1.0"})
+check("back on, every night: scheduled run sends", s==200 and r.get("sent") is True and len(mailbox())==n+1, (s,r))
 
 # ---------- admin emails escape customer-typed names
 n=len(mailbox())

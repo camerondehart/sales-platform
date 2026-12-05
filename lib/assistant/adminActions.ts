@@ -1112,7 +1112,7 @@ export async function runAdminExtra(name: string, args: Record<string, unknown>,
         cards: cards.slice(0, 25).map((c) => ({
           id: c.id, code: c.code, kind: c.kind, to: `${c.toName} <${c.toEmail}>`, from: c.fromName,
           amount: formatMoney(c.amount), balance: formatMoney(c.balance),
-          state: c.state === "awaiting" ? "awaiting payment" : c.state, frozen: c.frozen ? formatMoney(c.frozen) : undefined,
+          state: c.state === "awaiting" ? (c.paidAt ? "paid, scheduled to send" : "awaiting payment") : c.state, ...(c.sendAt && c.state === "awaiting" ? { sends: `${new Date(c.sendAt).toLocaleString("en-US", { timeZone: brand.timezone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ${brand.timezoneLabel}` } : {}), frozen: c.frozen ? formatMoney(c.frozen) : undefined,
           bought: fmtDay(c.createdAt), order_ref: c.orderId.slice(-6).toUpperCase(),
         })),
       };

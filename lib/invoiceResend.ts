@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import { invoiceCard } from "./cardPay";
 import { buildInvoiceEmail } from "./invoiceEmail";
 import type { Order } from "./orders";
 import { brand } from "@/lib/brand";
@@ -34,7 +35,7 @@ export async function resendInvoice(o: Order, siteOrigin: string): Promise<{ ok:
       to: o.userEmail,
       reply_to: process.env.INQUIRY_TO_EMAIL || undefined,
       subject,
-      html: buildInvoiceEmail(o, payLink, o.note),
+      html: buildInvoiceEmail(o, payLink, o.note, await invoiceCard(o)),
     });
     if (r.error) return { ok: false, error: `The email wasn't sent: ${r.error.message || "rejected by the mail service"}` };
     return { ok: true, sentTo: o.userEmail };

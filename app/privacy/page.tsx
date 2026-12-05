@@ -17,7 +17,7 @@ export const metadata = {
  * §14; bump EFFECTIVE when it changes. The 12-month / 7-year retention
  * periods come from the lawyer's draft; the business confirms them.
  */
-const EFFECTIVE = "November 30, 2026";
+const EFFECTIVE = "December 5, 2026";
 const SUPPORT = brand.supportEmail;
 const AGE = brand.minimumAge || 18;
 const HOST = brand.siteUrl.replace(/^https?:\/\//, "").replace(/^www\./, "");
@@ -177,7 +177,7 @@ export default async function PrivacyPage() {
             <li>The technology provider that powers our Concierge, which processes chat, voice and photos to generate answers</li>
             <li>Shipping carriers and our shipping-label service</li>
             <li>Payment apps you choose to use, such as {PAY_TEXT}, which have their own privacy policies</li>
-            {cards && <li>Stripe, our card payment processor, when you pay by card, Apple Pay or Google Pay: it receives your card details directly (we never see them) plus the order number, amount and your email, under its own privacy policy</li>}
+            {cards && <li>Stripe, our card payment processor, when you pay by card, Apple Pay or Google Pay: it receives your card details directly (we never see them) plus the order number, amount and your email; when you buy straight from the shop with Buy now, it also collects your name, phone and shipping address and passes them to us for your order, under its own privacy policy</li>}
             <li>Map and address-lookup services, for the store map</li>
           </ul>
           <p>

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { invoiceCard } from "@/lib/cardPay";
 import { customerReplyTo } from "@/lib/replyTo";
 import { Resend } from "resend";
 import { isAdmin } from "@/lib/auth";
@@ -110,7 +111,7 @@ async function POST_handler(req: Request) {
       to: user.email,
       reply_to: customerReplyTo(),
       subject: `Your invoice — ${brand.name} (Ref ${order.id.slice(-6).toUpperCase()})`,
-      html: buildInvoiceEmail(order, payLink, note || null),
+      html: buildInvoiceEmail(order, payLink, note || null, await invoiceCard(order)),
     });
     return NextResponse.json({ ok: true, orderId: order.id, payLink });
   } catch (err) {

@@ -1,6 +1,9 @@
 // Gift card rules shared by the shop page, checkout and the server
 //. No Node imports, so client components can use it.
 
+import { pacificToMs } from "./periods";
+import { brand } from "./brand";
+
 export type GiftOccasion = "birthday" | "holidays" | "just-because" | "thank-you" | "custom";
 
 export const GIFT_OCCASIONS: Array<{ key: GiftOccasion; label: string; line: string }> = [
@@ -19,10 +22,10 @@ export function occasionOf(key: unknown): GiftOccasion {
 }
 
 /** Preset amounts on the gift card page. */
-export const GIFT_AMOUNTS = [25, 50, 100, 150, 200];
+export const GIFT_AMOUNTS = [25, 50, 100, 150, 200, 250, 300, 500];
 /** Custom amounts are whole dollars in this range. */
 export const GIFT_MIN = 10;
-export const GIFT_MAX = 500;
+export const GIFT_MAX = 1000;
 export const GIFT_NOTE_MAX = 240;
 
 /** Buyer bonus: `per` dollars of credit for every full `step` dollars of gift card (default $5 per $50), at most `max` per card. */
@@ -67,4 +70,41 @@ export function giftLineLabel(applied?: number, fromCredit?: number): string {
   const a = Math.max(0, applied || 0), c = Math.max(0, fromCredit || 0);
   if (!(c > 0)) return "Gift card";
   return c + 0.001 >= a ? "Account credit" : "Gift card & credit";
+}
+
+/**
+ * Pay by card for a member order (lib/cardGift.ts): the card
+ * buys a gift card worth the order total rounded UP to the next whole $5
+ * ($20.00 stays $20.00). Worked in cents so $20.00 never becomes $25.
+ */
+export function giftCardCharge(total: number): number {
+  const c = Math.round(total * 100);
+  return c <= 0 ? 0 : (Math.ceil(c / 500) * 500) / 100;
+}
+
+/**
+ * Scheduled send:
+ * the buyer picks a date and time in brand.timezone and time; the card is paid for now and the
+ * recipient's email goes out then (the 15-minute cron, lib/giftCardDelivery.ts).
+ */
+export const GIFT_SCHEDULE_MAX_DAYS = 365;
+/** Times offered on the gift card page, as "HH:mm" in brand.timezone (7 am to 9 pm, on the hour). */
+export const GIFT_SEND_TIMES = Array.from({ length: 15 }, (_, i) => `${String(i + 7).padStart(2, "0")}:00`);
+export const GIFT_SEND_DEFAULT_TIME = "09:00";
+
+/** "2026-12-25T09:00" (brand.timezone) → epoch ms, if it's a later time within a year; else an error to show. */
+export function validSendAt(local: unknown, now = Date.now()): { ok: true; at: number } | { ok: false; error: string } {
+  const t = pacificToMs(String(local || ""));
+  if (!Number.isFinite(t)) return { ok: false, error: "Pick a date to send the card." };
+  if (t <= now + 5 * 60_000) return { ok: false, error: "Pick a send time later than now." };
+  if (t > now + GIFT_SCHEDULE_MAX_DAYS * 86_400_000) return { ok: false, error: "Pick a send date within the next year." };
+  return { ok: true, at: t };
+}
+
+/** "Thu, Dec 25 at 9:00 AM" in brand.timezone. */
+export function giftSendLabel(t: number): string {
+  const d = new Date(t);
+  const day = d.toLocaleDateString("en-US", { timeZone: brand.timezone, weekday: "short", month: "short", day: "numeric" });
+  const time = d.toLocaleTimeString("en-US", { timeZone: brand.timezone, hour: "numeric", minute: "2-digit" });
+  return `${day} at ${time}`;
 }

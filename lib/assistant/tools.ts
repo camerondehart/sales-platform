@@ -34,7 +34,7 @@ import {
   customerItemName,
   TZ,
 } from "./knowledge";
-import type { ActionProposal, Audience, CampaignDraft, ChatMessage } from "./shared";
+import type { ActionProposal, Audience, CampaignDraft, CardPayOffer, ChatMessage } from "./shared";
 import { PHOTO_SLOT, SUPPORT_EMAIL } from "./shared";
 import { getFaq } from "../faq";
 import { ADMIN_EXTRA_DEFS, runAdminExtra } from "./adminActions";
@@ -59,6 +59,8 @@ import { geocodeCached, milesBetween } from "../geocode";
 import { bundleOfferLabel } from "../bundles";
 import { brand } from "@/lib/brand";
 import { separateHeadings } from "../emailBody";
+import { cardPlanFor } from "../cardPay";
+import { shopCardOn } from "../shopCard";
 import { internalStatsIn, statsRewrite } from "./customerCopy";
 
 /**
@@ -85,6 +87,8 @@ export type ToolContext = {
   allowActions?: boolean;
   /** Customers: products to show as cards under the reply (show_products). */
   productIds?: string[];
+  /** Customers: a Pay by card button under the reply (show_card_checkout). */
+  cardPay?: CardPayOffer;
   /** Store portal: the signed-in store login (audience "store"). */
   store?: { account: RetailAccount; login: RetailLogin };
 };
@@ -227,6 +231,22 @@ const DEFS: ToolDef[] = [
         properties: {
           reference: str("6-character order reference (optional for signed-in members)"),
           email: str("Email used on the order (visitors only)"),
+        },
+      },
+    },
+  },
+  {
+    audiences: ["public", "member"],
+    type: "function",
+    function: {
+      name: "show_card_checkout",
+      description:
+        "Show a Pay by card button (card, Apple Pay, Google Pay) under your reply when the customer is ready to pay or asks how to pay. Leave reference out to pay for what's in their cart. To pay an unpaid order instead, give its 6-character reference (signed-in members: optional if they have one unpaid order; visitors: also the email on the order). The tool says whether card is available; if it isn't, offer Venmo, Zelle (or cash at pickup) as usual and don't mention card again.",
+      parameters: {
+        type: "object",
+        properties: {
+          reference: str("6-character order reference, only to pay an existing unpaid order"),
+          email: str("Email used on the order (visitors paying an order only)"),
         },
       },
     },
@@ -1057,6 +1077,61 @@ export async function runTool(name: string, rawArgs: string, ctx: ToolContext): 
         shown,
         ...(missing.length ? { not_found: missing, note: "Those aren't in this catalog — don't recommend them." } : {}),
         tip: "Cards with photo, price, Add to cart and View appear under your reply. Don't repeat long price lists.",
+      };
+    }
+    case "show_card_checkout": {
+      if (ctx.audience !== "public" && ctx.audience !== "member") return { error: "Card checkout is for customers." };
+      const member = ctx.audience === "member" && ctx.user ? ctx.user : null;
+      const ref = s(args.reference, 20).replace(/^ref\s*/i, "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+      const noCard = { available: false, note: "Card payment isn't available for this. Offer Venmo or Zelle (or cash at local pickup) as usual, and don't mention card." };
+      // Their cart: the same switches as the cart drawer's card button.
+      if (!ref && !member) {
+        if (!(await shopCardOn())) return noCard;
+        ctx.cardPay = { kind: "cart", shop: "public" };
+        return { available: true, shown: "Pay by card button for their public-shop cart", say: "Tap Pay by card below to pay for your cart by card, Apple Pay or Google Pay on our secure payment page. Shipping or free local pickup is chosen there." };
+      }
+      if (!ref && member) {
+        const unpaid = (await getOrdersByUser(member.id)).filter((o) => normalizeStatus(o.status) === "pending" && !o.isInquiry);
+        const plans = (await Promise.all(unpaid.map(async (o) => ({ o, plan: await cardPlanFor(o) })))).filter((x) => x.plan);
+        const cartOn = (await shopCardOn()) && (await isEnabled("gift_cards").catch(() => false));
+        // One unpaid order that can go by card and they didn't ask about the cart: that's what they're paying.
+        if (plans.length === 1 && !cartOn) {
+          const { o, plan } = plans[0];
+          ctx.cardPay = { kind: "order", token: o.paymentToken, ref: orderRef(o), total: o.total, ...(plan!.viaGift ? { gift: { charge: plan!.charge, leftover: plan!.leftover } } : {}) };
+          return { available: true, shown: `Pay by card button for order ${orderRef(o)} (${money(o.total)})` };
+        }
+        if (!cartOn && plans.length > 1) return { available: false, note: `They have ${plans.length} unpaid orders that can be paid by card: ${plans.map(({ o }) => `${orderRef(o)} (${money(o.total)})`).join(", ")}. Ask which one, then call again with its reference.` };
+        if (!cartOn) return noCard;
+        ctx.cardPay = { kind: "cart", shop: "members" };
+        return {
+          available: true,
+          shown: "Pay by card button for their members' shop cart (opens checkout with card chosen)",
+          ...(plans.length ? { unpaid_orders_payable_by_card: plans.map(({ o }) => `${orderRef(o)} (${money(o.total)})`), note: "If they meant one of these orders, call again with its reference." } : {}),
+          how: "Members' products are paid by card through a ${brand.shortName || brand.name} gift card in whole $5 amounts; anything over the order stays on their gift card for next time. Checkout shows the exact amount.",
+        };
+      }
+      // An existing order: same ownership checks as resend_my_invoice.
+      if (overLimit(`order:ip:${ctx.ip}`, 8, 3600_000)) return { available: false, note: "Too many lookups; ask them to try again later." };
+      let order: Order | undefined;
+      if (member) {
+        order = (await getOrdersByUser(member.id)).find((o) => orderRef(o) === ref);
+      } else {
+        const email = s(args.email, 200).toLowerCase();
+        if (ref.length !== 6 || !EMAIL.test(email)) return { available: false, note: "Need the 6-character reference and the email used on the order." };
+        order = (await cachedOrders(true)).find((o) => orderRef(o) === ref && o.userEmail.toLowerCase() === email);
+      }
+      if (!order) {
+        await logAccessDenied(ctx, "show_card_checkout", ref);
+        return { available: false, note: "No order matches that. Suggest double-checking the reference (and email)." };
+      }
+      if (normalizeStatus(order.status) !== "pending" || order.isInquiry) return { available: false, note: "That order isn't waiting for payment." };
+      const plan = await cardPlanFor(order);
+      if (!plan || !order.paymentToken) return noCard;
+      ctx.cardPay = { kind: "order", token: order.paymentToken, ref: orderRef(order), total: order.total, ...(plan.viaGift ? { gift: { charge: plan.charge, leftover: plan.leftover } } : {}) };
+      return {
+        available: true,
+        shown: `Pay by card button for order ${orderRef(order)} (${money(order.total)})`,
+        ...(plan.viaGift ? { how: `Their card is charged ${money(plan.charge)} for a ${brand.shortName || brand.name} gift card; ${money(order.total)} pays this order${plan.leftover > 0 ? ` and ${money(plan.leftover)} stays on their gift card` : ""}.` } : {}),
       };
     }
     case "list_upcoming_events": {

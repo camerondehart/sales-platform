@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { brand } from "@/lib/brand";
-import { DEFAULT_GIFT_BONUS, giftBonusFor, giftMoney, GIFT_AMOUNTS, occasionLabel } from "@/lib/giftCardRules";
+import { DEFAULT_GIFT_BONUS, giftBonusFor, giftMoney, GIFT_AMOUNTS, GIFT_MAX, GIFT_SEND_TIMES, giftSendLabel, occasionLabel } from "@/lib/giftCardRules";
+import { msToPacificInput, pacificDay } from "@/lib/periods";
 
 // Settings → Gift cards (switch `gift_cards`, lib/giftCards.ts): the buyer's
 // bonus rule, and every card with its state and balance. A card is sent when
@@ -28,6 +29,9 @@ type Card = {
   deliveredAt?: number;
   emailedAt?: number;
   redeemedAt?: number;
+  /** Scheduled send: when it goes out; paidAt = paid and waiting. */
+  sendAt?: number;
+  paidAt?: number;
   entries: Array<{ at: number; amount: number; note: string; ref?: string }>;
 };
 
@@ -43,6 +47,9 @@ export default function GiftCardsPanel() {
   const [q, setQ] = useState("");
   // Edit balance: one card open at a time.
   const [edit, setEdit] = useState<{ id: string; value: string; reason: string; busy: boolean; error: string } | null>(null);
+  // Scheduled send: Change date (one card at a time) and Send now.
+  const [resched, setResched] = useState<{ id: string; date: string; time: string; busy: boolean; error: string } | null>(null);
+  const [sending, setSending] = useState<string | null>(null);
 
   function load() {
     fetch("/api/admin/gift-cards", { cache: "no-store" })
@@ -108,6 +115,26 @@ export default function GiftCardsPanel() {
     load();
   }
 
+  async function sendNow(c: Card) {
+    if (!window.confirm(`Send ${c.code} to ${c.toName} (${c.toEmail}) now instead of ${giftSendLabel(c.sendAt || 0)}?`)) return;
+    setSending(c.id);
+    const r = await fetch("/api/admin/gift-cards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "send_now", id: c.id }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) window.alert(d.error || "Couldn't send it.");
+    setSending(null);
+    load();
+  }
+
+  async function saveSchedule() {
+    if (!resched) return;
+    setResched({ ...resched, busy: true, error: "" });
+    const r = await fetch("/api/admin/gift-cards", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "schedule", id: resched.id, sendAt: `${resched.date}T${resched.time}` }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return setResched({ ...resched, busy: false, error: d.error || "Couldn't change it." });
+    setResched(null);
+    load();
+  }
+
   const preview = { enabled: rule.enabled, per: Number(rule.per) || 0, step: Number(rule.step) || 0, max: Number(rule.max) || 0 };
   const shown = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -115,7 +142,8 @@ export default function GiftCardsPanel() {
     return t ? cards.filter((c) => [c.kind === "credit" ? "account credit" : c.code, c.toName, c.toEmail, c.fromName, c.fromEmail, c.ref].some((v) => String(v || "").toLowerCase().includes(t))) : cards;
   }, [cards, q]);
   const outstanding = (cards || []).filter((c) => c.state === "active").reduce((n, c) => n + c.balance, 0);
-  const waiting = (cards || []).filter((c) => c.state === "awaiting").length;
+  const waiting = (cards || []).filter((c) => c.state === "awaiting" && !c.paidAt).length;
+  const scheduled = (cards || []).filter((c) => c.state === "awaiting" && c.paidAt).length;
   const credits = (cards || []).filter((c) => c.kind === "credit" && c.state === "active");
   const creditTotal = Math.round(credits.reduce((n, c) => n + c.balance, 0) * 100) / 100;
 
@@ -123,7 +151,7 @@ export default function GiftCardsPanel() {
     <div className="gcp">
       {!switchOn && <div className="notice">The Gift cards switch is off here, so members can't see the page. Turn it on in Settings → Feature switches.</div>}
       <div className="notice">
-        A gift card is an order like any other. It&apos;s sent to the recipient (email + their account) only once the payment is <strong>confirmed</strong>: match the Venmo or Zelle payment, or set the order to Paid or Completed. A customer tapping &quot;I&apos;ve paid&quot; on its own doesn&apos;t send it. Cancelling the order voids cards that haven&apos;t been spent.
+        A gift card is an order like any other. It&apos;s sent to the recipient (email + their account) only once the payment is <strong>confirmed</strong>: match the Venmo or Zelle payment, or set the order to Paid or Completed. A customer tapping &quot;I&apos;ve paid&quot; on its own doesn&apos;t send it. If the buyer picked a send date, a paid card waits until then (Send now or Change date below). Cancelling the order voids cards that haven&apos;t been spent.
       </div>
 
       <h3 style={{ marginTop: "1rem" }}>Buyer&apos;s bonus</h3>
@@ -138,13 +166,13 @@ export default function GiftCardsPanel() {
         <button className="submit" style={{ width: "auto", padding: "0.5rem 1.1rem" }} onClick={saveRule} disabled={saving}>{saving ? "Saving…" : "Save"}</button>
       </div>
       <div style={{ fontSize: "0.85rem", color: "var(--ink-soft)", marginTop: "0.4rem" }}>
-        {[...GIFT_AMOUNTS, 500].map((a) => `${giftMoney(a)} → ${giftMoney(giftBonusFor(a, preview))}`).join(" · ")}
+        {[...GIFT_AMOUNTS, GIFT_MAX].map((a) => `${giftMoney(a)} → ${giftMoney(giftBonusFor(a, preview))}`).join(" · ")}
       </div>
       {msg && <div style={{ marginTop: "0.5rem", fontSize: "0.9rem", color: "var(--mint)" }}>{msg}</div>}
 
       <h3 style={{ marginTop: "1.4rem" }}>Cards</h3>
       <div style={{ fontSize: "0.9rem", color: "var(--ink-soft)" }}>
-        {cards ? `${cards.length} card(s) · ${giftMoney(Math.round(outstanding * 100) / 100)} unspent on active cards · ${waiting} waiting for payment${credits.length ? ` · ${giftMoney(creditTotal)} account credit across ${credits.length} member(s) (included above)` : ""}` : "Loading…"}
+        {cards ? `${cards.length} card(s) · ${giftMoney(Math.round(outstanding * 100) / 100)} unspent on active cards · ${waiting} waiting for payment${scheduled ? ` · ${scheduled} paid and scheduled` : ""}${credits.length ? ` · ${giftMoney(creditTotal)} account credit across ${credits.length} member(s) (included above)` : ""}` : "Loading…"}
       </div>
       <input type="search" placeholder="Search name, email, code or order ref" value={q} onChange={(e) => setQ(e.target.value)} style={{ margin: "0.6rem 0", width: "100%", maxWidth: 420 }} />
       <div className="gcp-list">
@@ -164,11 +192,30 @@ export default function GiftCardsPanel() {
                   {c.kind === "gift" ? `From ${c.fromName} (${c.fromEmail}) to ${c.toEmail}` : `For ${c.toEmail}`} · Order {c.ref} · {day(c.createdAt)}
                 </div>
                 <div className="gcp-sub">
-                  <code>{c.code}</code> · {STATE[c.state]}
+                  <code>{c.code}</code> · {c.state === "awaiting" && c.paidAt ? "Paid · scheduled" : STATE[c.state]}
+                  {c.state === "awaiting" && c.sendAt ? <> · sends <strong>{giftSendLabel(c.sendAt)}</strong> {brand.timezoneLabel}</> : ""}
                   {c.state === "active" ? ` · ${giftMoney(c.balance)} left` : ""}
                   {c.deliveredAt ? ` · sent ${day(c.deliveredAt)}` : ""}
                   {c.redeemedAt ? ` · redeemed to account credit ${day(c.redeemedAt)}` : c.state === "active" && c.kind === "gift" ? (c.ownerId ? " · in their account" : " · not claimed yet") : ""}
                 </div>
+              </div>
+            )}
+            {c.state === "awaiting" && c.kind === "gift" && c.sendAt && (
+              <div className="gcp-btns">
+                {c.paidAt && <button className="gcp-edit-btn" onClick={() => void sendNow(c)} disabled={sending === c.id}>{sending === c.id ? "Sending…" : "Send now"}</button>}
+                <button className="gcp-edit-btn" onClick={() => { const [d, t] = msToPacificInput(c.sendAt!).split("T"); setResched(resched?.id === c.id ? null : { id: c.id, date: d, time: GIFT_SEND_TIMES.includes(t) ? t : "09:00", busy: false, error: "" }); }}>Change date</button>
+              </div>
+            )}
+            {resched?.id === c.id && (
+              <div className="gcp-edit">
+                <input type="date" aria-label="Send date" min={pacificDay()} value={resched.date} onChange={(e) => setResched({ ...resched, date: e.target.value, error: "" })} />
+                <select aria-label="Send time" value={resched.time} onChange={(e) => setResched({ ...resched, time: e.target.value, error: "" })}>
+                  {GIFT_SEND_TIMES.map((t) => { const h = Number(t.slice(0, 2)); return <option key={t} value={t}>{`${h % 12 || 12}:00 ${h < 12 ? "AM" : "PM"}`}</option>; })}
+                </select>
+                <button className="submit" onClick={saveSchedule} disabled={resched.busy}>{resched.busy ? "Saving…" : "Save"}</button>
+                <button type="button" className="gcp-edit-cancel" onClick={() => setResched(null)}>Cancel</button>
+                <div className="gcp-edit-hint">{brand.timezoneLabel} time. Recorded in the Activity log.</div>
+                {resched.error && <div className="gcp-edit-error">{resched.error}</div>}
               </div>
             )}
             {c.state === "active" && (

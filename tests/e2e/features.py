@@ -1297,7 +1297,7 @@ req("/api/admin/flags", {"key":"consultation_form","on":True})
 _s,_h=page("/privacy")
 check("privacy: policy page is live and matches the site", _s==200 and "Privacy Policy" in _h and "Northwind Goods" in _h and "Four Peaks" not in _h and "fourpeaks" not in _h and "hashed" in _h and "Do Not Track" in _h and "30 days, then deleted automatically" in _h and "AI" not in _h.split("<article",1)[-1].split("</article>")[0], _s)
 _s,_h=page("/terms")
-check("terms: updated terms (Concierge, consultations, brand state law, links to Privacy)", _s==200 and "Our Concierge" in _h and "/consultation" in _h and "Northwind Goods" in _h and "California" in _h and "laws of the State of" in _h and "Butte" not in _h and "Four Peaks" not in _h and 'href="/privacy"' in _h and "November 30, 2026" in _h, _s)
+check("terms: updated terms (Concierge, consultations, brand state law, links to Privacy)", _s==200 and "Our Concierge" in _h and "/consultation" in _h and "Northwind Goods" in _h and "California" in _h and "laws of the State of" in _h and "Butte" not in _h and "Four Peaks" not in _h and 'href="/privacy"' in _h and "December 5, 2026" in _h, _s)
 check("footer: Privacy linked on every page", 'href="/privacy"' in page("/")[1] and 'href="/privacy"' in page("/retail")[1])
 
 # =============== Seasonal entrance animations (Settings → Entrance animation)
